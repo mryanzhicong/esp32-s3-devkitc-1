@@ -1,0 +1,11 @@
+#pragma once
+#include "voice_assistant.h"
+
+namespace VoiceWs {
+bool begin(const char *url, const char *token, const char *session);
+void start(bool wifiConnected);
+void finish();
+void update(uint32_t now);
+VoiceStatus status();
+bool busy();
+}
