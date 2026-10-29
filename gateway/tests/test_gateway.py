@@ -1,0 +1,382 @@
+import asyncio
+import base64
+import copy
+import io
+import json
+import wave
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from gateway.app import create_app
+from gateway.config import validate
+from gateway.errors import GatewayError, failure_details
+from gateway.providers.http import HttpProviders
+from gateway.runtime import Runtime
+
+ROOT = Path(__file__).resolve().parents[1]
+TOKEN = "test-" + "x" * 40
+
+
+def config(mode="http"):
+    value = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8"))
+    value["server"].update(mode=mode, device_token=TOKEN)
+    return value
+
+
+def headers(content_type="application/json", session="test"):
+    return {"X-Device-Token": TOKEN, "X-Session-Id": session, "Content-Type": content_type}
+
+
+def wav_input(channels=1):
+    output = io.BytesIO()
+    with wave.open(output, "wb") as wav:
+        wav.setparams((channels, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\x00\x00" * 16000 * channels)
+    return output.getvalue()
+
+
+@pytest.fixture
+def fake_http(monkeypatch):
+    seen = []
+
+    async def transcribe(self, wav):
+        return "你好"
+
+    async def complete(self, text, history):
+        seen.append((text, copy.deepcopy(history)))
+        return "收到"
+
+    async def synthesize(self, reply):
+        return wav_input()
+
+    for name, fn in (("transcribe", transcribe), ("complete", complete), ("synthesize", synthesize)):
+        monkeypatch.setattr(HttpProviders, name, fn)
+    return seen
+
+
+def test_http_contract_and_history(fake_http):
+    app = create_app(config())
+    assert "/ws/v1/turn" not in {route.path for route in app.routes}
+    with TestClient(app) as client:
+        assert client.get("/health").json() == {"status": "ready"}
+        assert client.get("/v1/turn").status_code == 405
+        assert client.post("/v1/text-turn", json={"text": "你好"}).status_code == 401
+        text = client.post("/v1/text-turn", headers=headers(), json={"text": "你好"})
+        assert text.status_code == 200 and text.headers["content-type"].startswith("audio/wav")
+        assert base64.b64decode(text.headers["x-reply-base64"]).decode() == "收到"
+        voice = client.post("/v1/turn", headers=headers("audio/wav"), content=wav_input())
+        assert voice.status_code == 200
+        assert base64.b64decode(voice.headers["x-transcript-base64"]).decode() == "你好"
+        assert base64.b64decode(voice.headers["x-reply-base64"]).decode() == "收到"
+        assert fake_http[1][1] == [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "收到"}]
+
+
+def test_http_input_rejection(fake_http):
+    with TestClient(create_app(config())) as client:
+        assert client.post("/v1/turn", headers=headers(), content=b"{}").status_code == 415
+        assert client.post("/v1/turn", headers=headers("audio/wav"), content=b"bad").status_code == 422
+        assert client.post("/v1/text-turn", headers=headers(), json={"text": ""}).status_code == 422
+        assert client.post("/v1/text-turn", headers=headers(session="../bad"), json={"text": "你好"}).status_code == 400
+        assert client.post("/v1/text-turn", headers=headers(), content=b"{" ).status_code == 422
+        assert client.post("/v1/turn", headers=headers("audio/wav"), content=b"x" * (3 * 1024 * 1024 + 1)).status_code == 413
+
+
+def test_failure_releases_capacity_without_history(fake_http, monkeypatch):
+    value = config()
+    value["server"]["max_concurrent_turns"] = 1
+
+    async def fail(self, reply):
+        raise GatewayError("PROVIDER_REJECTED", "TTS rejected the request")
+
+    monkeypatch.setattr(HttpProviders, "synthesize", fail)
+    app = create_app(value)
+    with TestClient(app) as client:
+        assert client.post("/v1/text-turn", headers=headers(), json={"text": "你好"}).status_code == 502
+        assert app.state.runtime.sessions["test"].history == []
+        assert app.state.runtime.active == 0
+
+
+def test_http_rate_limit(fake_http):
+    value = config()
+    value["server"]["max_turns_per_minute"] = 1
+    with TestClient(create_app(value)) as client:
+        assert client.post("/v1/text-turn", headers=headers(), json={"text": "你好"}).status_code == 200
+        assert client.post("/v1/text-turn", headers=headers(), json={"text": "你好"}).status_code == 429
+
+
+@pytest.mark.parametrize("field,value", [("mode", "both"), ("port", 0), ("max_concurrent_turns", 0), ("device_token", "short"), ("audio_window_bytes", 4097)])
+def test_invalid_config(field, value):
+    settings = config()
+    settings["server"][field] = value
+    with pytest.raises(ValueError):
+        create_app(settings)
+
+
+def test_only_selected_provider_config_is_validated():
+    settings = config()
+    settings["ws"] = None
+    validate(settings)
+    assert "turn_timeout_seconds" in validate(settings)["server"]
+    settings["server"]["mode"] = "ws"
+    with pytest.raises(ValueError):
+        validate(settings)
+
+
+def test_runtime_serializes_http_and_releases_cancelled_waiter():
+    async def scenario():
+        runtime = Runtime(validate(config()))
+        first = runtime.reserve("same", wait_for_session=True)
+        async with first:
+            second = runtime.reserve("same", wait_for_session=True)
+            task = asyncio.create_task(second.__aenter__())
+            await asyncio.sleep(0)
+            assert not task.done()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert runtime.active == 1
+        assert runtime.active == 0 and runtime.sessions["same"].users == 0
+    asyncio.run(scenario())
+
+
+def test_runtime_expiry_and_active_session_limit():
+    runtime = Runtime(validate(config()))
+    runtime.config["server"]["max_sessions"] = 1
+    first = runtime.reserve("first")
+    with pytest.raises(GatewayError) as error:
+        runtime.reserve("second")
+    assert error.value.code == "SESSION_LIMIT"
+    first.release()
+    runtime.sessions["first"].touched -= 4000
+    second = runtime.reserve("second")
+    assert "first" not in runtime.sessions
+    second.release()
+
+
+@pytest.fixture
+def fake_streaming(monkeypatch):
+    from gateway import streaming
+
+    async def llm(config, assistant, history, text, chunks):
+        await chunks.put("收到")
+        await chunks.put(None)
+        return "收到"
+
+    async def tts(config, chunks, output):
+        while await chunks.get() is not None:
+            await output(b"\x01\x00" * 100)
+
+    async def stt(config, audio, ready):
+        await ready()
+        async for _ in audio:
+            pass
+        return "你好"
+
+    for name, fn in (("complete", llm), ("synthesize", tts), ("recognize", stt)):
+        monkeypatch.setattr(streaming, name, fn)
+
+
+def consume(socket):
+    received, controls = 0, []
+    while True:
+        event = socket.receive()
+        if event.get("bytes") is not None:
+            received += len(event["bytes"])
+            socket.send_json({"type": "ack", "bytes": received})
+        else:
+            control = json.loads(event["text"])
+            controls.append(control["type"])
+            assert control["type"] != "error", control
+            if control["type"] == "done":
+                return received, controls
+
+
+@pytest.mark.parametrize("mode", ["ws", "websocket"])
+def test_ws_contract_voice_and_text(fake_streaming, mode):
+    app = create_app(config(mode))
+    assert app.state.runtime.config["server"]["mode"] == "ws"
+    assert "/v1/turn" not in {route.path for route in app.routes}
+    with TestClient(app) as client:
+        assert client.get("/health").json()["protocol"] == 1
+        with client.websocket_connect("/ws/v1/turn", headers=headers()) as socket:
+            assert socket.receive_json()["type"] == "ready"
+            socket.send_json({"type": "text", "text": "你好"})
+            count, events = consume(socket)
+            assert count == 200 and events == ["thinking", "transcript", "audio_start", "audio_end", "done"]
+            socket.send_json({"type": "start", "sample_rate": 16000, "channels": 1})
+            assert socket.receive_json()["type"] == "recording"
+            for _ in range(3):
+                socket.send_bytes(b"\x00\x00" * 1600)
+            socket.send_json({"type": "finish"})
+            assert consume(socket)[0] == 200
+        assert len(app.state.runtime.sessions["test"].history) == 4
+        assert app.state.runtime.active == 0
+
+
+def test_ws_auth_and_invalid_ack(fake_streaming):
+    app = create_app(config("ws"))
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDisconnect):
+            with client.websocket_connect("/ws/v1/turn"):
+                pass
+        with client.websocket_connect("/ws/v1/turn", headers=headers()) as socket:
+            socket.receive_json()
+            socket.send_json({"type": "ack", "bytes": 2})
+            assert socket.receive_json()["code"] == "PROTOCOL"
+        assert app.state.runtime.active == 0
+
+
+def test_http_provider_wire_formats():
+    requests = []
+
+    def upstream(request):
+        requests.append(request)
+        if request.url.path.endswith("transcriptions"):
+            assert b'name="file"' in request.content and b"RIFF" in request.content
+            return httpx.Response(200, json={"text": "你好"})
+        if request.url.path.endswith("chat/completions"):
+            assert json.loads(request.content)["messages"][-1]["content"] == "你好"
+            return httpx.Response(200, json={"choices": [{"message": {"content": "收到"}}]})
+        return httpx.Response(200, json={"data": {"audio": wav_input(2).hex()}})
+
+    async def scenario():
+        settings = validate(config())
+        async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+            providers = HttpProviders(settings, client)
+            text = await providers.transcribe(wav_input())
+            reply = await providers.complete(text, [])
+            output = await providers.synthesize(reply)
+            with wave.open(io.BytesIO(output)) as audio:
+                assert audio.getnchannels() == 1 and audio.getsampwidth() == 2
+        assert len(requests) == 3
+    asyncio.run(scenario())
+
+
+def test_diagnostics_redact_credentials():
+    settings = validate(config())
+    settings["tts"]["api_key"] = "private-key"
+    detail = failure_details(RuntimeError(f"{TOKEN} private-key Bearer other-secret"), settings)
+    assert TOKEN not in detail and "private-key" not in detail and "other-secret" not in detail
+
+
+def test_ws_credit_window_blocks_until_ack():
+    from gateway.streaming import Connection
+
+    async def scenario():
+        class Socket:
+            async def send_bytes(self, data):
+                sent.append(data)
+
+        sent = []
+        runtime = Runtime(validate(config("ws")))
+        runtime.config["server"]["audio_window_bytes"] = 4096
+        connection = Connection(Socket(), runtime, "test")
+        await connection.send_audio(b"\x00" * 4096)
+        blocked = asyncio.create_task(connection.send_audio(b"\x00" * 2))
+        await asyncio.sleep(0)
+        assert not blocked.done() and len(sent) == 1
+        async with connection.credit:
+            connection.played = 4096
+            connection.credit.notify_all()
+        await asyncio.wait_for(blocked, 1)
+        assert len(sent) == 2
+    asyncio.run(scenario())
+
+
+def test_ws_disconnect_cancels_upstream_and_releases_slot(fake_streaming):
+    app = create_app(config("ws"))
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/v1/turn", headers=headers()) as socket:
+            socket.receive_json()
+            socket.send_json({"type": "start", "sample_rate": 16000, "channels": 1})
+            assert socket.receive_json()["type"] == "recording"
+            assert app.state.runtime.active == 1
+        assert app.state.runtime.active == 0
+        assert app.state.runtime.sessions["test"].history == []
+
+
+def test_streaming_provider_asr_and_pcm_fragments(monkeypatch):
+    from contextlib import asynccontextmanager
+    from gateway.providers import streaming
+
+    class Socket:
+        def __init__(self, kind):
+            self.kind = kind
+            self.events = asyncio.Queue()
+            self.events.put_nowait({"event": "connected_success"})
+            self.binary = []
+
+        async def recv(self):
+            return json.dumps(await self.events.get())
+
+        async def send(self, data):
+            if isinstance(data, bytes):
+                self.binary.append(data)
+                return
+            event = json.loads(data)
+            if event["event"] == "task_start":
+                await self.events.put({"event": "task_started"})
+            elif event["event"] == "task_continue":
+                await self.events.put({"data": {"audio": "01"}})
+                await self.events.put({"data": {"audio": "000200"}})
+            elif event["event"] == "task_finish":
+                if self.kind == "stt":
+                    for text in ("你", "你好"):
+                        await self.events.put({"event": "result_final", "data": {"segment_id": 0, "text": text}})
+                await self.events.put({"event": "task_finished"})
+
+    sockets = []
+
+    @asynccontextmanager
+    async def open_socket(config, *, tts=False):
+        socket = Socket("tts" if tts else "stt")
+        sockets.append(socket)
+        yield socket
+
+    monkeypatch.setattr(streaming, "open_provider", open_socket)
+
+    async def scenario():
+        settings = validate(config("ws"))
+
+        async def audio():
+            yield b"\x00\x00" * 4800
+
+        async def ready():
+            pass
+
+        assert await streaming.recognize(settings["stt"], audio(), ready) == "你好"
+        assert sum(map(len, sockets[0].binary)) == 9600
+        text = asyncio.Queue()
+        await text.put("你好")
+        await text.put(None)
+        output = []
+
+        async def collect(pcm):
+            output.append(pcm)
+
+        await streaming.synthesize(settings["tts"], text, collect)
+        assert b"".join(output) == b"\x01\x00\x02\x00"
+    asyncio.run(scenario())
+
+
+def test_openai_tts_and_provider_rejection():
+    async def scenario():
+        settings = validate(config())
+        settings["tts"]["protocol"] = "openai"
+
+        def upstream(request):
+            assert json.loads(request.content)["response_format"] == "wav"
+            return httpx.Response(200, content=wav_input())
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+            result = await HttpProviders(settings, client).synthesize("你好")
+            assert result.startswith(b"RIFF")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(403, text="private account details"))) as client:
+            with pytest.raises(GatewayError) as error:
+                await HttpProviders(settings, client).synthesize("你好")
+            assert "403" in str(error.value) and "private" not in str(error.value)
+    asyncio.run(scenario())

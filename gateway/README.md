@@ -1,0 +1,913 @@
+# ESP32-S3 语音网关
+
+网关以单进程运行，通过 `config.json` 中的 `server.mode` 选择模式：
+
+- `http`：启用 HTTP 接口，读取 `http` 上游配置分组。
+- `ws` 或 `websocket`：启用 WebSocket 接口，读取 `ws` 上游配置分组。
+
+一次只启用一种模式，修改配置后重启服务生效。
+
+会话历史保存在内存中，服务重启后清空。
+
+## 文件结构
+
+```text
+gateway/
+├── server.py                           # 唯一服务启动入口
+├── gateway/
+│   ├── __init__.py
+│   ├── app.py                          # 应用装配与资源生命周期
+│   ├── config.py                       # 统一配置校验
+│   ├── runtime.py                      # 并发、限流、会话与历史
+│   ├── errors.py                       # 认证、错误与日志脱敏
+│   ├── audio.py                        # WAV 校验和单声道转换
+│   ├── http.py                         # HTTP 请求与响应协议
+│   ├── streaming.py                    # WS 状态机、缓冲与播放确认
+│   └── providers/
+│       ├── __init__.py
+│       ├── http.py                     # HTTP STT / LLM / TTS 异步适配
+│       └── streaming.py                # WS STT / TTS 与 LLM SSE 适配
+├── tests/
+│   └── test_gateway.py                 # 接口、运行时和上游协议回归测试
+├── deploy/
+│   ├── apache.conf.example             # Apache 反向代理配置
+│   └── voice-gateway.service.example   # systemd 服务配置
+├── config.example.json                 # 配置模板
+├── requirements.txt                    # 运行依赖
+├── requirements-dev.txt                # 测试依赖
+├── README.md                           # 配置与部署说明
+└── .gitignore
+```
+
+## 配置与运行
+
+需要 Python 3.11 或更新版本。
+
+复制 `config.example.json` 为 `config.json`，填写顶层 `server` 的模式、监听地址、端口和至少 32 字符的随机设备令牌。默认监听本机 `8766`，由 Apache 提供公网 HTTPS/WSS。
+
+配置按用途分组：
+
+- `server`：监听、认证、并发、频率、会话和超时。
+- `assistant`：提示词、历史长度和回答限制。
+- `http` / `ws`：各模式的 `stt`、`llm`、`tts` 参数，只校验和使用所选模式的设置。
+
+密钥可写入 `api_key`，或通过 `api_key_env` 指定环境变量名；非空环境变量优先。保存密钥的配置或环境文件应限制读取权限。
+
+请求限制：
+
+- HTTP 请求体上限为 3 MiB，WAV 时长另受 `server.max_record_seconds` 限制。
+- `server.turn_timeout_seconds` 限制整轮处理时间，超时取消上游调用并释放名额。
+
+会话行为：
+
+- 相同 HTTP 会话的并发请求按获取会话锁的顺序执行；WS 同一会话只接受一个活动轮次。
+- 会话空闲超时后，在后续请求到达时清理；活动或排队的会话不会被清理。
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python server.py --config config.json
+```
+
+## HTTP 模式
+
+请求头使用 `X-Device-Token` 认证。
+
+`X-Session-Id` 可选，缺省为 `default`，值限 1–64 个英文字母、数字、下划线或连字符；相同编号延续会话。
+
+| 接口 | 请求 | 成功响应 |
+| --- | --- | --- |
+| `GET /health` | 无需令牌 | `{"status":"ready"}` |
+| `POST /v1/turn` | `audio/wav`，PCM16，单/双声道，8–48 kHz，时长不超过配置上限 | 单声道 PCM16 WAV；响应头 `X-Transcript-Base64`、`X-Reply-Base64` |
+| `POST /v1/text-turn` | `application/json`，`{"text":"..."}`，1–4000 字符 | 单声道 PCM16 WAV；响应头 `X-Reply-Base64` |
+
+语音请求执行 STT → LLM → TTS；文字请求执行 LLM → TTS。失败不会写入会话历史。
+
+Base64 响应头使用 UTF-8 文本编码。用 GET 访问两个 POST 接口会返回 405。
+
+部署后按 8.2 执行文字测试，按 8.3 执行完整语音测试。
+
+## WS 模式
+
+连接 `/ws/v1/turn`，认证和会话头与 HTTP 相同。`GET /health` 返回 `{"status":"ready","transport":"websocket","protocol":1}`。
+
+语音请求按以下顺序发送：
+
+1. 收到 `ready` 后，发送 `start` 控制帧，声明 `sample_rate:16000` 和 `channels:1`。
+2. 收到 `recording` 后上传 PCM16LE，每帧最多 3200 字节。
+3. 录音结束时发送 `finish`。录音范围为 0.3–15 秒，还需符合配置的时长上限。
+
+文字请求可直接发送 `{"type":"text","text":"..."}`，跳过语音识别。
+
+服务依次发送 `thinking`、`transcript`、`audio_start`，随后输出二进制单声道 PCM16LE，采样率由 `audio_start` 给出。
+
+输出使用有界窗口，客户端以 `{"type":"ack","bytes":累计字节数}` 确认已消费的音频。服务发送 `audio_end` 后等待全部确认，再发送包含回复文本的 `done`。
+
+发生错误时服务发送 `error` 并关闭连接。客户端可发送 `cancel` 取消当前连接。
+
+## Linux 部署
+
+以下命令在服务器的 **root Bash 终端**执行，按使用 `httpd` 的 Linux 系统编写。
+
+| 部署项 | 本文取值 |
+| --- | --- |
+| 项目目录 | `/opt/esp32-voice-gateway` |
+| 服务账户 | `voicegw` |
+| systemd 服务 | `voice-gateway.service` |
+| 后端端口 | `8766` |
+| 示例域名 | `voice.example.com` |
+
+`voice.example.com` 为文档示例域名，部署和测试前请替换为你自己的域名；SSH 上传使用实际的服务器登录地址。
+
+请求经过 `设备 → Apache HTTPS/WSS → 127.0.0.1:8766 → 模型服务`。HTTP 和 WS 使用同一个后端端口，修改模式后只需重启一个 Python 服务。Apache 的代理规则无需随模式切换。
+
+### 1. 确认环境和端口
+
+```sh
+python3 --version
+httpd -v
+systemctl status httpd --no-pager
+ss -ltnp 'sport = :8766'
+```
+
+若 `python3` 低于 3.11，先安装新版 Python 和对应的 venv/pip 支持，后续建环境时使用 `python3.11` 等实际解释器。
+
+端口有监听时，先核对 `ss` 输出中的进程与服务，安排停止占用端口的实例，再启动本项目。若决定使用其他端口，必须同时修改 `config.json` 和 `deploy/apache.conf.example` 中的后端端口。
+
+以下步骤假定 Apache 已安装。使用 Debian/Ubuntu 的 Apache 安装时，管理命令通常为 `apache2ctl`、服务名为 `apache2`，模块通过该系统的 Apache 配置方式启用；文中的 `httpd` 命令需相应替换。
+
+### 2. 创建账户并上传项目
+
+```sh
+getent group voicegw >/dev/null || groupadd --system voicegw
+id voicegw >/dev/null 2>&1 || useradd --system --gid voicegw \
+  --home-dir /opt/esp32-voice-gateway --no-create-home \
+  --shell /sbin/nologin voicegw
+install -d -o root -g voicegw -m 0750 /opt/esp32-voice-gateway
+```
+
+`nologin` 若位于 `/usr/sbin/nologin`，创建账户时使用本机实际路径。
+
+通过 SFTP/SCP 将项目上传到 `/opt/esp32-voice-gateway`。该目录应直接包含 `server.py`，不要多嵌套一层同名目录。
+
+上传范围：
+
+- 运行与部署：`server.py`、整个 `gateway/`、`requirements.txt`、`config.example.json`、`deploy/`。
+- 按需上传：`README.md`；服务器要执行回归测试时，再上传 `tests/` 和 `requirements-dev.txt`。
+- 不上传：`bak/`、本地依赖、缓存和虚拟环境。
+
+```sh
+cd /opt/esp32-voice-gateway
+ls -l server.py requirements.txt config.example.json
+ls -l gateway/app.py deploy/voice-gateway.service.example
+```
+
+### 3. 安装依赖
+
+使用确认过版本的解释器创建服务器自己的虚拟环境：
+
+```sh
+cd /opt/esp32-voice-gateway
+python3 -m venv .venv
+source .venv/bin/activate
+python --version
+pip install --upgrade pip
+pip install -r requirements.txt
+pip check
+```
+
+`pip check` 的预期输出为 `No broken requirements found`。
+
+如果新版解释器名是 `python3.11`，将第一条建环境命令换成 `python3.11 -m venv .venv`。
+
+后续交互命令均在已激活的虚拟环境中执行。重新登录或新开终端后，先执行 `cd /opt/esp32-voice-gateway` 和 `source .venv/bin/activate`；结束时可执行 `deactivate`。
+
+systemd 独立启动进程，服务单元中的 `ExecStart` 使用虚拟环境解释器的绝对路径。
+
+### 4. 创建并填写配置
+
+仅首次创建配置，已有 `config.json` 时继续编辑它：
+
+```sh
+cd /opt/esp32-voice-gateway
+umask 077
+test -e config.json || cp config.example.json config.json
+python -c 'import secrets; print(secrets.token_urlsafe(32))'
+```
+
+将随机输出填到 `server.device_token`，设备也使用同一个令牌。接着编辑 `config.json`：
+
+| 字段 | 填写方式 |
+| --- | --- |
+| `server.host` / `server.port` | 使用当前代理时保持 `127.0.0.1` / `8766` |
+| `server.mode` | `http` 或 `ws`；`websocket` 与 `ws` 等价 |
+| `server.device_token` | 至少 32 字符的独立设备令牌，替换模板占位值 |
+| `http.stt` / `http.llm` / `http.tts` | HTTP 模式使用的地址、模型和密钥 |
+| `ws.stt` / `ws.llm` / `ws.tts` | WS 模式使用的地址、模型和密钥；即使 mode 填 websocket，分组名仍为 ws |
+| `assistant.system_prompt` | 助手提示词 |
+| `assistant.history_turns` / `max_reply_chars` | 历史轮数与回复字符上限 |
+| `assistant.text_chunk_chars` | WS 模式送给 TTS 的文本分段长度 |
+| `server.audio_window_bytes` | WS 音频确认窗口，4096–65536 范围内的偶数，模板为 65536 |
+
+只需准备所选模式的上游参数，模板中的 `YOUR_...` 均需替换为实际值。
+
+各阶段密钥可不同；模型名、音色及调用权限以实际账号为准。
+
+上游地址与协议要求：
+
+- STT/TTS：HTTP 模式填写完整 `https://...` 地址；WS 模式填写完整 `wss://...` 地址。
+- LLM：两种模式都填写 HTTP(S) `base_url`，程序追加 `/chat/completions`，不要重复填写该路径。WS 模式还要求 LLM 支持 SSE 流式返回。
+- TTS 协议：HTTP 模式可选 `openai` 或 `senseaudio`；WS 模式使用 SenseAudio 流式协议。
+
+直接把密钥写入受限配置最便于初次部署。若选择环境变量，先将对应 `api_key_env` 设为变量名；示例变量为 `AI_HTTP_STT_API_KEY`、`AI_HTTP_LLM_API_KEY`、`AI_HTTP_TTS_API_KEY` 和对应的 `AI_WS_*`。非空环境变量优先于配置中的 `api_key`。
+
+### 5. 设置文件权限并验证配置
+
+程序由 root 管理，服务账户只需读取和执行：
+
+```sh
+cd /opt/esp32-voice-gateway
+chown -R root:voicegw /opt/esp32-voice-gateway
+chmod -R u+rwX,g+rX,o-rwx /opt/esp32-voice-gateway
+chmod 0750 /opt/esp32-voice-gateway
+chmod 0640 config.json
+runuser -u voicegw -- bash <<'SH'
+source .venv/bin/activate
+python - <<'PY'
+import json
+from gateway.config import validate
+with open('config.json', encoding='utf-8') as file:
+    config = validate(json.load(file))
+print('配置通过，模式:', config['server']['mode'], '端口:', config['server']['port'])
+PY
+SH
+```
+
+预期输出示例：
+
+```text
+配置通过，模式: http 端口: 8766
+```
+
+输出显示当前模式和端口，`websocket` 统一显示为 `ws`。校验范围为 JSON、令牌、上游 URL 和参数范围。
+
+若提示权限不足，用 `namei -l /opt/esp32-voice-gateway/config.json` 检查路径各层权限。虚拟环境中的解释器需要执行权限，不应对全部文件统一设置 `0640`。
+
+### 6. 安装 systemd 服务
+
+首次安装：
+
+```sh
+install -o root -g root -m 0644 deploy/voice-gateway.service.example \
+  /etc/systemd/system/voice-gateway.service
+```
+
+如果服务器已有同名服务，先备份现有单元并核对它的用途、`WorkingDirectory`、`ExecStart` 和自定义环境设置，再更新该单元。模板使用绝对路径，部署目录变化时两处都要修改。
+
+如使用环境变量密钥，创建环境文件：
+
+```sh
+test -e /etc/voice-gateway.env || install -o root -g root -m 0600 /dev/null /etc/voice-gateway.env
+```
+
+编辑环境文件，按所选模式填写密钥。WS 模式示例：
+
+```text
+AI_WS_STT_API_KEY=识别密钥
+AI_WS_LLM_API_KEY=对话模型密钥
+AI_WS_TTS_API_KEY=合成密钥
+```
+
+执行 `systemctl edit voice-gateway.service`，添加：
+
+```ini
+[Service]
+EnvironmentFile=/etc/voice-gateway.env
+```
+
+systemd 服务不会自动继承交互终端的 `export`；`EnvironmentFile` 由服务管理器读取。[systemd 环境与运行目录说明](https://www.freedesktop.org/software/systemd/man/254/systemd.exec.html)。
+
+启动并检查：
+
+```sh
+systemctl daemon-reload
+systemctl enable voice-gateway.service
+systemctl restart voice-gateway.service
+systemctl status voice-gateway.service --no-pager -l
+journalctl -u voice-gateway.service -n 50 --no-pager
+ss -ltnp 'sport = :8766'
+curl -i http://127.0.0.1:8766/health
+```
+
+检查结果应满足：
+
+- 服务状态为 `active (running)`。
+- 后端只监听 `127.0.0.1:8766`。
+- HTTP 模式的健康响应为 `{"status":"ready"}`；WS 模式另外包含 `transport: websocket` 和 `protocol: 1`。
+
+### 7. 接入 Apache HTTPS/WSS
+
+本机 `/health` 正常后再配置代理。确认域名 DNS 指向服务器，现有 HTTPS 虚拟主机的 `ServerName` 为 `voice.example.com`，证书覆盖该域名。若域名和证书已经可用，直接修改现有虚拟主机的代理规则。
+
+```sh
+httpd -M | grep -E 'ssl_module|proxy_module|proxy_http_module|proxy_wstunnel_module'
+httpd -S
+```
+
+本项目示例使用 `mod_proxy`、`mod_proxy_http` 和 `mod_proxy_wstunnel`，HTTPS 还需要 `mod_ssl`。按系统实际配置启用缺失模块；较新 Apache 的 WebSocket 升级也可由 `mod_proxy_http` 处理。[Apache WebSocket 代理说明](https://httpd.apache.org/docs/2.4/mod/mod_proxy_wstunnel.html)。
+
+编辑 `httpd -S` 所示的域名 HTTPS 虚拟主机，将其中的代理规则替换为 `deploy/apache.conf.example` 的内容，放在 `<VirtualHost ...:443>` 内。
+
+示例文件只包含代理规则。保留虚拟主机现有的 `ServerName`、证书路径和日志设置，并移除重复的 `ProxyPass /`。
+
+模板的 `/ws/` 和 `/` 都指向 `8766`。`/ws/` 必须放在 `/` 前面，因为先匹配的代理规则生效；`/` 为其余路径（包括 `/health`）兜底。[Apache 代理匹配顺序](https://httpd.apache.org/docs/2.4/mod/mod_proxy.html#proxypass)。
+
+```sh
+httpd -t && systemctl reload httpd
+curl -i https://voice.example.com/health
+```
+
+预期语法检查返回 `Syntax OK`，公网 `/health` 与本机响应一致。
+
+公网开放 HTTPS 的 443 端口；8766 保持本机监听。
+
+若本机正常而公网返回 503，检查 Apache 错误日志和系统审计日志。启用 SELinux 的系统只有在日志明确显示 httpd 连接后端被拒绝时，才按服务器策略配置 `httpd_can_network_connect` 等权限。
+
+### 8. 验证真实模型与设备
+
+按“本机服务 → 公网代理 → 模型链路 → 设备”的顺序测试，上一层正常后再检查下一层。只执行当前模式对应的测试，真实模型调用可能产生费用。
+
+先进入项目目录并激活虚拟环境：
+
+```sh
+cd /opt/esp32-voice-gateway
+source .venv/bin/activate
+```
+
+若服务器 curl 版本不支持 `--fail-with-body`，可去掉该参数，依据输出的 HTTP 状态码判断结果；非 200 响应应作为错误处理。
+
+测试步骤按用途选择：
+
+| 测试目的 | 执行步骤 |
+| --- | --- |
+| HTTP 文字链路 | 8.1 → 8.2 |
+| HTTP 完整语音链路 | 准备真实录音 → 8.1 → 8.3 |
+| WS 文字链路 | 8.1 → 8.4 → 8.5 的文字测试 |
+| WS 完整语音链路 | 准备真实录音 → 8.1 → 8.4 → 8.5 的录音测试 |
+
+两种模式共用下面的录音准备流程。只做健康检查或文字测试时可跳过。
+
+分别验收两种模式时，按第 9 步切换并重启服务，再执行对应模式的测试。
+
+#### 准备真实录音：HTTP / WS 通用
+
+**第一步，在电脑或手机上录音。** 录制 3–5 秒语音，例如朗读“你好，请告诉我你能做什么”。保存为 `voice-source.wav` 或 `voice-source.m4a`，播放确认人声清晰。
+
+**第二步，从电脑上传到服务器。** 在电脑终端进入录音所在文件夹，按文件格式选择一条命令。
+
+WAV：
+
+```sh
+scp ./voice-source.wav root@voice.example.com:/tmp/voice-source.wav
+```
+
+M4A：
+
+```sh
+scp ./voice-source.m4a root@voice.example.com:/tmp/voice-source.m4a
+```
+
+SSH 地址、账户和端口按实际登录方式填写。也可通过 SFTP 上传到服务器的 `/tmp/` 目录。
+
+**第三步，回到服务器终端，确认上传成功。**
+
+```sh
+cd /opt/esp32-voice-gateway
+source .venv/bin/activate
+```
+
+按上传文件设置源路径，选择一条：
+
+```sh
+VOICE_SOURCE=/tmp/voice-source.wav
+```
+
+```sh
+VOICE_SOURCE=/tmp/voice-source.m4a
+```
+
+检查源文件和转换工具：
+
+```sh
+ls -lh "$VOICE_SOURCE"
+ffmpeg -version
+```
+
+确认录音文件存在且大小非零、ffmpeg 已安装，再继续转换。
+
+**第四步，在服务器转换为统一测试格式。** 输出固定为 `/tmp/voice-input.wav`，保留原录音文件。下面的 `-y` 允许覆盖之前生成的同名测试输出。
+
+```sh
+VOICE_RECORD_LIMIT=$(python -c 'import json; c=json.load(open("config.json", encoding="utf-8")); print(min(15, c["server"].get("max_record_seconds", 15)))')
+ffmpeg -hide_banner -y -i "$VOICE_SOURCE" \
+  -ar 16000 -ac 1 -c:a pcm_s16le \
+  -t "$VOICE_RECORD_LIMIT" /tmp/voice-input.wav
+```
+
+WAV 源文件的实际转换输出示例：
+
+```text
+[aist#0:0/pcm_s16le @ 0x5633f9774a80] Guessed Channel Layout: mono
+Input #0, wav, from '/tmp/voice-source.wav':
+  Duration: 00:00:07.52, bitrate: 512 kb/s
+  Stream #0:0: Audio: pcm_s16le ([1][0][0][0] / 0x0001), 32000 Hz, 1 channels, s16, 512 kb/s
+Stream mapping:
+  Stream #0:0 -> #0:0 (pcm_s16le (native) -> pcm_s16le (native))
+Press [q] to stop, [?] for help
+Output #0, wav, to '/tmp/voice-input.wav':
+  Metadata:
+    ISFT            : Lavf60.16.100
+  Stream #0:0: Audio: pcm_s16le ([1][0][0][0] / 0x0001), 16000 Hz, mono, s16, 256 kb/s
+    Metadata:
+      encoder         : Lavc60.31.102 pcm_s16le
+[out#0/wav @ 0x5633f974df80] video:0kB audio:235kB subtitle:0kB other streams:0kB global headers:0kB muxing overhead: 0.032414%
+size=     235kB time=00:00:07.51 bitrate= 256.1kbits/s speed=1.38e+03x
+```
+
+核对 `Output` 下的音频格式为 `pcm_s16le`、`16000 Hz`、`mono`、`s16`，输出文件为 `/tmp/voice-input.wav`。
+
+转换保留录音开头，最长为配置上限和 15 秒中的较小值。
+
+**第五步，校验转换结果。**
+
+```sh
+python - <<'PY'
+import json
+import wave
+from pathlib import Path
+path = Path('/tmp/voice-input.wav')
+assert path.is_file() and path.stat().st_size > 0, '缺少转换后的录音文件'
+with open('config.json', encoding='utf-8') as file:
+    limit = min(15, json.load(file)['server'].get('max_record_seconds', 15))
+with wave.open(str(path), 'rb') as wav:
+    assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(),
+            wav.getcomptype()) == (1, 2, 16000, 'NONE'), '录音格式不符合要求'
+    frames = wav.getnframes()
+    assert 4800 <= frames <= 16000 * limit, '录音时长不符合要求'
+    assert len(wav.readframes(frames)) == frames * 2, '录音文件不完整'
+    print('输入录音校验通过:', path)
+    print('WAV: 1 声道, 16 位, 16000 Hz, 时长:', round(frames / 16000, 2), '秒')
+PY
+```
+
+预期输出示例，时长以实际音频为准：
+
+```text
+输入录音校验通过: /tmp/voice-input.wav
+WAV: 1 声道, 16 位, 16000 Hz, 时长: 7.52 秒
+```
+
+通过后，HTTP 和 WS 均使用 `/tmp/voice-input.wav` 发送语音请求。
+
+#### 8.1 服务与代理检查：不调用模型
+
+```sh
+cd /opt/esp32-voice-gateway
+systemctl is-active voice-gateway.service
+curl --fail-with-body -sS http://127.0.0.1:8766/health; echo
+curl --fail-with-body -sS https://voice.example.com/health; echo
+journalctl -u voice-gateway.service -n 30 --no-pager
+```
+
+`systemctl is-active` 预期输出：
+
+```text
+active
+```
+
+HTTP 模式的健康响应：
+
+```json
+{"status":"ready"}
+```
+
+WS 模式（`ws` 或 `websocket`）的健康响应：
+
+```json
+{"status":"ready","transport":"websocket","protocol":1}
+```
+
+本机和公网应返回当前启用模式的相同响应。
+
+本机失败时先查看 Python 服务日志；本机正常而公网失败时，再检查 Apache、域名和证书。
+
+健康检查通过后，继续执行对应模式的模型链路测试。
+
+在同一个终端读取设备令牌，后面的模型测试共用它：
+
+```sh
+read -rsp '设备令牌: ' DEVICE_TOKEN; echo
+export DEVICE_TOKEN
+```
+
+#### 8.2 HTTP 文字测试：验证 LLM → TTS
+
+仅在 `mode: http` 时执行。先测试本机：
+
+```sh
+VOICE_HTTP_URL=http://127.0.0.1:8766
+```
+
+执行文字请求：
+
+```sh
+: "${DEVICE_TOKEN:?请先按8.1读取并导出设备令牌}"
+curl --fail-with-body -sS --max-time 240 \
+  -D /tmp/voice-test-headers.txt -o /tmp/voice-text-reply.wav \
+  -w 'HTTP %{http_code}\n' \
+  -H "X-Device-Token: $DEVICE_TOKEN" \
+  -H 'X-Session-Id: server-check' -H 'Content-Type: application/json' \
+  --data '{"text":"你好，请用一句话介绍自己"}' \
+  "$VOICE_HTTP_URL/v1/text-turn"
+```
+
+预期输出：
+
+```text
+HTTP 200
+```
+
+测试输出文件：
+
+- `/tmp/voice-test-headers.txt`：响应头，应包含 `Content-Type: audio/wav` 和 `X-Reply-Base64`。
+- `/tmp/voice-text-reply.wav`：响应音频。
+
+解码回答并检查 WAV：
+
+```sh
+python - <<'PY'
+import base64
+import wave
+from pathlib import Path
+for line in Path('/tmp/voice-test-headers.txt').read_text().splitlines():
+    key, sep, value = line.partition(':')
+    if sep and key.lower() in ('x-transcript-base64', 'x-reply-base64'):
+        print(key, base64.b64decode(value.strip()).decode('utf-8'))
+with wave.open('/tmp/voice-text-reply.wav', 'rb') as wav:
+    print('WAV:', wav.getnchannels(), '声道,', wav.getsampwidth() * 8,
+          '位,', wav.getframerate(), 'Hz,', wav.getnframes(), '帧')
+    assert wav.getnchannels() == 1 and wav.getsampwidth() == 2 and wav.getnframes() > 0
+PY
+```
+
+预期输出示例，回复内容和音频长度以实际结果为准：
+
+```text
+x-reply-base64 你好，我是你的桌面语音助手，可以陪你聊天、回答问题，也能帮你处理一些日常小任务。
+WAV: 1 声道, 16 位, 32000 Hz, 240640 帧
+```
+
+接下来执行：
+
+1. 下载 `/tmp/voice-text-reply.wav` 试听，确认声音正常。
+2. 本机通过后执行 `VOICE_HTTP_URL=https://voice.example.com`，重新执行文字请求及 WAV 检查命令，验证公网链路。不要重新执行设置本机地址的命令。
+
+请求失败时查看响应文件和服务日志。
+
+#### 8.3 HTTP 录音测试：验证 STT → LLM → TTS
+
+仅在 `mode: http` 时执行。前置条件：已校验 `/tmp/voice-input.wav`，并在 8.1 读取、导出了 `DEVICE_TOKEN`。
+
+在服务器终端先测试本机：
+
+```sh
+VOICE_HTTP_URL=http://127.0.0.1:8766
+```
+
+发送录音请求：
+
+```sh
+: "${DEVICE_TOKEN:?请先按8.1读取并导出设备令牌}"
+curl --fail-with-body -sS --max-time 240 \
+  -D /tmp/voice-test-headers.txt -o /tmp/voice-audio-reply.wav \
+  -w 'HTTP %{http_code}\n' \
+  -H "X-Device-Token: $DEVICE_TOKEN" \
+  -H 'X-Session-Id: server-check' -H 'Content-Type: audio/wav' \
+  --data-binary @/tmp/voice-input.wav \
+  "$VOICE_HTTP_URL/v1/turn"
+```
+
+预期终端输出：
+
+```text
+HTTP 200
+```
+
+非 200 时先查看 `/tmp/voice-audio-reply.wav` 中的错误响应和服务日志；只有请求成功后再执行下面的解码、WAV 检查：
+
+```sh
+python - <<'PY'
+import base64
+import wave
+from pathlib import Path
+headers = {}
+for line in Path('/tmp/voice-test-headers.txt').read_text().splitlines():
+    key, sep, value = line.partition(':')
+    if sep:
+        headers[key.lower()] = value.strip()
+for key in ('x-transcript-base64', 'x-reply-base64'):
+    assert key in headers, '响应缺少 ' + key
+    print(key, base64.b64decode(headers[key]).decode('utf-8'))
+with wave.open('/tmp/voice-audio-reply.wav', 'rb') as wav:
+    assert wav.getnchannels() == 1 and wav.getsampwidth() == 2 and wav.getnframes() > 0
+    print('WAV:', wav.getnchannels(), '声道,', wav.getsampwidth() * 8,
+          '位,', wav.getframerate(), 'Hz,', wav.getnframes(), '帧')
+PY
+```
+
+预期输出示例，识别文字、回答和音频长度以实际结果为准：
+
+```text
+x-transcript-base64 你好，我是运行在你电脑上的中文语音助手。可以帮你查信息解答问题也能陪你聊天。
+x-reply-base64 哈哈，这像我的自我介绍——不过我是你的语音助手，你才是这台电脑的主人。有什么想让我帮忙的？
+WAV: 1 声道, 16 位, 32000 Hz, 209920 帧
+```
+
+逐项检查：
+
+- `x-transcript-base64` 解码后的文字应符合实际录音内容。
+- `x-reply-base64` 解码后的回答应符合录音提出的问题。
+- 下载 `/tmp/voice-audio-reply.wav` 试听，确认声音清楚、完整。
+
+本机通过后执行 `VOICE_HTTP_URL=https://voice.example.com`，重新执行本节的 curl 请求及解码检查命令，验证公网完整链路。重复请求时不要再次执行设置本机地址的那一行。
+
+#### 8.4 WS 握手检查：不调用模型
+
+仅在 `mode: ws` 或 `websocket` 时执行。先设置本机地址：
+
+```sh
+export VOICE_WS_URL=ws://127.0.0.1:8766/ws/v1/turn
+```
+
+执行握手检查：
+
+```sh
+: "${DEVICE_TOKEN:?请先按8.1读取并导出设备令牌}"
+python - <<'PY'
+import asyncio
+import json
+import os
+from websockets.asyncio.client import connect
+async def main():
+    async with connect(os.environ['VOICE_WS_URL'],
+                       additional_headers={'X-Device-Token': os.environ['DEVICE_TOKEN'],
+                                           'X-Session-Id': 'server-check'},
+                       proxy=None, open_timeout=15) as socket:
+        event = json.loads(await asyncio.wait_for(socket.recv(), 15))
+        print(event)
+        assert event.get('type') == 'ready' and event.get('protocol') == 1
+asyncio.run(main())
+PY
+```
+
+预期输出如下（窗口大小与 `server.audio_window_bytes` 配置一致）：
+
+```text
+{'type': 'ready', 'protocol': 1, 'audio_window_bytes': 65536}
+```
+
+本机通过后执行 `export VOICE_WS_URL=wss://voice.example.com/ws/v1/turn`，只重复执行握手检查命令块，验证公网握手。不要重新执行设置本机地址的命令。
+
+#### 8.5 WS 模型链路测试：接收 PCM、发送 ACK、保存 WAV
+
+**第一步，设置测试地址。**
+
+```sh
+export VOICE_WS_URL=ws://127.0.0.1:8766/ws/v1/turn
+```
+
+**第二步，选择一种输入。以下两项只执行一项。**
+
+**录音测试：STT → LLM → TTS。** 使用前面已转换并校验的 `/tmp/voice-input.wav`：
+
+```sh
+export VOICE_TEST_WAV=/tmp/voice-input.wav
+```
+
+**文字测试：LLM → TTS。** 使用代码中的固定文字：
+
+```sh
+unset VOICE_TEST_WAV
+```
+
+**第三步，执行共用测试代码。** 更改地址或输入后，只重新执行这个 Python 命令块：
+
+```sh
+: "${DEVICE_TOKEN:?请先按8.1读取并导出设备令牌}"
+python - <<'PY'
+import asyncio
+import json
+import os
+import tempfile
+import wave
+from pathlib import Path
+from websockets.asyncio.client import connect
+
+async def main():
+    source = os.environ.get('VOICE_TEST_WAV')
+    pcm = None
+    if source:
+        with wave.open(source, 'rb') as wav:
+            assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(),
+                    wav.getcomptype()) == (1, 2, 16000, 'NONE'), '输入须为16kHz单声道PCM16'
+            frames = wav.getnframes()
+            assert 4800 <= frames <= 240000, '录音须为0.3～15秒'
+            pcm = wav.readframes(frames)
+            assert len(pcm) == frames * 2, '录音不完整'
+    output = Path('/tmp/voice-ws-reply.wav')
+    assert not source or Path(source).resolve() != output, '输入和输出不能相同'
+    ready = asyncio.Event()
+    sender = writer = temporary = None
+    received, ended = 0, False
+
+    async def upload(socket):
+        await ready.wait()
+        for offset in range(0, len(pcm), 3200):
+            await socket.send(pcm[offset:offset + 3200])
+            await asyncio.sleep(0.1)
+        await socket.send(json.dumps({'type': 'finish'}))
+
+    try:
+        async with connect(os.environ['VOICE_WS_URL'], additional_headers={
+            'X-Device-Token': os.environ['DEVICE_TOKEN'], 'X-Session-Id': 'server-check'
+        }, proxy=None, compression=None, open_timeout=15) as socket:
+            hello = json.loads(await asyncio.wait_for(socket.recv(), 15))
+            assert hello.get('type') == 'ready' and hello.get('protocol') == 1
+            command = ({'type': 'start', 'sample_rate': 16000, 'channels': 1}
+                       if pcm is not None else
+                       {'type': 'text', 'text': '你好，请用一句话介绍自己'})
+            await socket.send(json.dumps(command, ensure_ascii=False))
+            if pcm is not None:
+                sender = asyncio.create_task(upload(socket))
+            async with asyncio.timeout(240):
+                async for message in socket:
+                    if isinstance(message, bytes):
+                        assert writer and not ended and len(message) % 2 == 0
+                        writer.writeframesraw(message)
+                        received += len(message)
+                        await socket.send(json.dumps({'type': 'ack', 'bytes': received}))
+                        continue
+                    event = json.loads(message)
+                    print(event)
+                    kind = event.get('type')
+                    if kind == 'error':
+                        raise RuntimeError(event)
+                    if kind == 'recording':
+                        ready.set()
+                    elif kind == 'audio_start':
+                        assert writer is None and event['channels'] == 1 and event['format'] == 'pcm_s16le'
+                        fd, temporary = tempfile.mkstemp(prefix='voice-ws-', suffix='.partial', dir='/tmp')
+                        os.close(fd)
+                        writer = wave.open(temporary, 'wb')
+                        writer.setparams((1, 2, int(event['sample_rate']), 0, 'NONE', 'not compressed'))
+                    elif kind == 'audio_end':
+                        assert event['bytes'] == received
+                        ended = True
+                    elif kind == 'done':
+                        assert writer and ended and received > 0, '回复音频不完整'
+                        if sender:
+                            await sender
+                        writer.close()
+                        writer = None
+                        os.replace(temporary, output)
+                        temporary = None
+                        print('成功，音频保存到', output)
+                        return
+                raise RuntimeError('连接在done之前关闭')
+    finally:
+        if sender:
+            sender.cancel()
+            await asyncio.gather(sender, return_exceptions=True)
+        if writer:
+            writer.close()
+        if temporary:
+            Path(temporary).unlink(missing_ok=True)
+
+asyncio.run(main())
+PY
+```
+
+文字测试的预期输出示例（回复文本和音频字节数以实际结果为准）：
+
+```text
+{'type': 'thinking'}
+{'type': 'transcript', 'text': '你好，请用一句话介绍自己'}
+{'type': 'audio_start', 'sample_rate': 32000, 'channels': 1, 'format': 'pcm_s16le'}
+{'type': 'audio_end', 'bytes': 409600}
+{'type': 'done', 'reply': '你好，我是运行在桌面设备上的中文语音助手，可以实时用语音陪你聊天、回答问题。'}
+成功，音频保存到 /tmp/voice-ws-reply.wav
+```
+
+录音测试的实际输出示例：
+
+```text
+{'type': 'recording', 'sample_rate': 16000, 'channels': 1}
+{'type': 'thinking'}
+{'type': 'transcript', 'text': '你好，我是运行在你电脑上的中文语音助手。可以帮你查信息解答问题也能陪你聊天'}
+{'type': 'audio_start', 'sample_rate': 32000, 'channels': 1, 'format': 'pcm_s16le'}
+{'type': 'audio_end', 'bytes': 552960}
+{'type': 'done', 'reply': '哈哈，这句像是我的台词——我才是运行在你电脑上的中文语音助手，有什么想查或想聊的尽管说吧。'}
+成功，音频保存到 /tmp/voice-ws-reply.wav
+```
+
+其中 `transcript` 应符合 `/tmp/voice-input.wav` 的语音内容。
+
+**第四步，检查结果并测试公网。** 下载 `/tmp/voice-ws-reply.wav` 试听。本机通过后切换地址：
+
+```sh
+export VOICE_WS_URL=wss://voice.example.com/ws/v1/turn
+```
+
+保留所选输入，只重新执行第三步的 Python 命令块，验证公网链路。
+
+验收结果：收到 `done`，生成非空 WAV，识别内容和回答正确，音频可正常播放。
+
+#### 8.6 设备验收与测试结束
+
+服务端测试通过后，设备按启用模式选择地址：
+
+- HTTP：`https://voice.example.com/v1/turn`
+- WS：`wss://voice.example.com/ws/v1/turn`
+
+设备必须使用相同的网关令牌并校验服务器 TLS 证书。
+
+设备验收项目：
+
+- 两种模式：短句、较长回答、同一会话连续多轮、录音上限、断网恢复。
+- WS 模式：输出连续、尾音完整，设备持续发送累计 ACK。
+
+测试结束清除终端变量，按需删除 `/tmp/voice-*.wav` 等测试生成的文件：
+
+```sh
+unset DEVICE_TOKEN VOICE_HTTP_URL VOICE_WS_URL VOICE_TEST_WAV VOICE_RECORD_LIMIT VOICE_SOURCE
+```
+
+任何一步失败时，先查看 `journalctl -u voice-gateway.service -n 80 --no-pager`，再按故障范围定位：
+
+| 测试现象 | 优先检查 |
+| --- | --- |
+| HTTP 文字成功、录音失败 | STT 配置与录音格式 |
+| 本机 WS 完整链路成功、公网失败 | Apache WebSocket 升级代理 |
+| 服务端音频正常、设备无声 | 设备录音、缓存与播放链路 |
+
+### 9. 日常更新和模式切换
+
+代码、`config.json` 或环境文件修改后执行：
+
+```sh
+systemctl restart voice-gateway.service
+systemctl status voice-gateway.service --no-pager -l
+journalctl -u voice-gateway.service -n 50 --no-pager
+curl -i http://127.0.0.1:8766/health
+```
+
+其他更新操作：
+
+- systemd 单元或 drop-in：执行 `systemctl daemon-reload`，再重启服务。
+- Apache 配置：执行 `httpd -t`，通过后执行 `systemctl reload httpd`。
+- 运行依赖：在服务器虚拟环境里执行 `pip install -r requirements.txt`。
+
+上传新代码时保留已填好的 `config.json`。
+
+切换协议时，先填好目标模式的模型设置，再修改 `server.mode` 并重启服务；设备同时改用对应接口 URL。端口保持不变时，Apache 无需修改。
+
+服务重启会清空内存会话历史。
+
+### 10. 常见部署问题
+
+| 现象 | 检查方法 |
+| --- | --- |
+| `217/USER`、`216/GROUP` | `id voicegw`，核对单元 User/Group |
+| `203/EXEC`、解释器不存在 | 核对 ExecStart、Python 版本和虚拟环境执行权限 |
+| 配置校验失败、服务反复重启 | 查看 journal；检查令牌、mode、URL 和偶数音频窗口 |
+| `Address already in use` | 用 `ss -ltnp 'sport = :8766'` 确认占用进程 |
+| 本机健康检查失败 | 先检查 Python 服务与配置，暂不排查 Apache |
+| 本机正常，公网 502/503 | 核对代理端口、Apache 错误日志、SELinux 审计信息 |
+| HTTP 401、WS 握手被拒绝 | 检查设备令牌、会话 ID、当前启用模式 |
+| HTTP 404 | 检查路径、当前模式；根路径没有首页 |
+| HTTP 405 | 浏览器 GET 访问了 POST 接口，应按契约提交请求 |
+| HTTP 415/422 | 核对 Content-Type、JSON 文本或 PCM16 WAV 格式 |
+| HTTP 429/503 | 达到会话数、频率或并发上限 |
+| WS 音频中断、等待后关闭 | 检查设备 ACK、网络、上游报错与服务日志 |
+| 健康正常但对话失败 | 检查所选模式的地址、模型、密钥、权限、额度及音色 |
+
+## 本地测试
+
+```sh
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+python -m pytest tests -q
+```
+
+测试使用模拟上游，覆盖 HTTP 请求和响应、历史、限流、失败清理、模式选择、WS 流控和断线回收，以及上游 ASR 分段更新、PCM 拼接和两种 HTTP TTS 格式，不调用真实模型。

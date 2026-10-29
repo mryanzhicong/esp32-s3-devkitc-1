@@ -1,0 +1,13 @@
+config.json
+bak/
+http/config.json
+ws/config.json
+.deps/
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+firmware/build/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
