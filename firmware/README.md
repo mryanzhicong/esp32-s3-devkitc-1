@@ -28,6 +28,8 @@ idf.py -p COM3 flash monitor
 
 完整生产构建配置 `sdkconfig` 与默认配置 `sdkconfig.defaults` 一并纳入版本管理；`sdkconfig.old`、构建输出和下载的组件不提交。
 
+应用使用性能优化 `-O2`，保留断言检查。Bootloader 和 mbedTLS 沿用各自的体积优化配置。
+
 原目录的 Git 历史、缓存及带本机路径的编辑器配置未导入。
 
 ## 统一配置

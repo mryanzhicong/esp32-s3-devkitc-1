@@ -33,5 +33,6 @@ namespace AppSettings {
 // ==================== 屏幕与界面 ====================
 constexpr uint16_t DISPLAY_WIDTH = 240;
 constexpr uint16_t DISPLAY_HEIGHT = 320;
-constexpr uint32_t DISPLAY_SPI_HZ = 10000000;
+// 屏幕 SPI 时钟，单位 Hz；20 MHz 的显示稳定性需上板验证。
+constexpr uint32_t DISPLAY_SPI_HZ = 20000000;
 }
