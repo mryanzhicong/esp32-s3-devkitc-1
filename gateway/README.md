@@ -43,7 +43,9 @@ gateway/
 
 需要 Python 3.11 或更新版本。
 
-复制 `config.example.json` 为 `config.json`，填写顶层 `server` 的模式、监听地址、端口和至少 32 字符的随机设备令牌。默认监听本机 `8766`，由 Apache 提供公网 HTTPS/WSS。
+复制 `config.example.json` 为 `config.json`，填写顶层 `server` 的模式、监听地址、端口和至少 32 字符的随机设备令牌。
+
+默认监听本机 `8766`，由 Apache 提供公网 HTTPS/WSS。
 
 配置按用途分组：
 
@@ -51,7 +53,9 @@ gateway/
 - `assistant`：提示词、历史长度和回答限制。
 - `http` / `ws`：各模式的 `stt`、`llm`、`tts` 参数，只校验和使用所选模式的设置。
 
-密钥可写入 `api_key`，或通过 `api_key_env` 指定环境变量名；非空环境变量优先。保存密钥的配置或环境文件应限制读取权限。
+密钥可写入 `api_key`，或通过 `api_key_env` 指定环境变量名；非空环境变量优先。
+
+保存密钥的配置或环境文件应限制读取权限。
 
 请求限制：
 
@@ -90,7 +94,9 @@ Base64 响应头使用 UTF-8 文本编码。用 GET 访问两个 POST 接口会�
 
 ## WS 模式
 
-连接 `/ws/v1/turn`，认证和会话头与 HTTP 相同。`GET /health` 返回 `{"status":"ready","transport":"websocket","protocol":1}`。
+连接 `/ws/v1/turn`，认证和会话头与 HTTP 相同。
+
+`GET /health` 返回 `{"status":"ready","transport":"websocket","protocol":1}`。
 
 语音请求按以下顺序发送：
 
@@ -120,7 +126,9 @@ Base64 响应头使用 UTF-8 文本编码。用 GET 访问两个 POST 接口会�
 
 `voice.example.com` 为文档示例域名，部署和测试前请替换为你自己的域名；SSH 上传使用实际的服务器登录地址。
 
-请求经过 `设备 → Apache HTTPS/WSS → 127.0.0.1:8766 → 模型服务`。HTTP 和 WS 使用同一个后端端口，修改模式后只需重启一个 Python 服务。Apache 的代理规则无需随模式切换。
+请求经过 `设备 → Apache HTTPS/WSS → 127.0.0.1:8766 → 模型服务`。
+
+HTTP 和 WS 使用同一个后端端口，修改模式后只需重启一个 Python 服务。Apache 的代理规则无需随模式切换。
 
 ### 1. 确认环境和端口
 
@@ -133,9 +141,13 @@ ss -ltnp 'sport = :8766'
 
 若 `python3` 低于 3.11，先安装新版 Python 和对应的 venv/pip 支持，后续建环境时使用 `python3.11` 等实际解释器。
 
-端口有监听时，先核对 `ss` 输出中的进程与服务，安排停止占用端口的实例，再启动本项目。若决定使用其他端口，必须同时修改 `config.json` 和 `deploy/apache.conf.example` 中的后端端口。
+端口有监听时，先核对 `ss` 输出中的进程与服务，安排停止占用端口的实例，再启动本项目。
 
-以下步骤假定 Apache 已安装。使用 Debian/Ubuntu 的 Apache 安装时，管理命令通常为 `apache2ctl`、服务名为 `apache2`，模块通过该系统的 Apache 配置方式启用；文中的 `httpd` 命令需相应替换。
+若决定使用其他端口，必须同时修改 `config.json` 和 `deploy/apache.conf.example` 中的后端端口。
+
+以下步骤假定 Apache 已安装。
+
+使用 Debian/Ubuntu 的 Apache 安装时，管理命令通常为 `apache2ctl`、服务名为 `apache2`，模块通过该系统的 Apache 配置方式启用；文中的 `httpd` 命令需相应替换。
 
 ### 2. 创建账户并上传项目
 
@@ -181,7 +193,11 @@ pip check
 
 如果新版解释器名是 `python3.11`，将第一条建环境命令换成 `python3.11 -m venv .venv`。
 
-后续交互命令均在已激活的虚拟环境中执行。重新登录或新开终端后，先执行 `cd /opt/esp32-voice-gateway` 和 `source .venv/bin/activate`；结束时可执行 `deactivate`。
+后续交互命令均在已激活的虚拟环境中执行。
+
+重新登录或新开终端后，先执行 `cd /opt/esp32-voice-gateway` 和 `source .venv/bin/activate`。
+
+结束时可执行 `deactivate`。
 
 systemd 独立启动进程，服务单元中的 `ExecStart` 使用虚拟环境解释器的绝对路径。
 
@@ -220,7 +236,11 @@ python -c 'import secrets; print(secrets.token_urlsafe(32))'
 - LLM：两种模式都填写 HTTP(S) `base_url`，程序追加 `/chat/completions`，不要重复填写该路径。WS 模式还要求 LLM 支持 SSE 流式返回。
 - TTS 协议：HTTP 模式可选 `openai` 或 `senseaudio`；WS 模式使用 SenseAudio 流式协议。
 
-直接把密钥写入受限配置最便于初次部署。若选择环境变量，先将对应 `api_key_env` 设为变量名；示例变量为 `AI_HTTP_STT_API_KEY`、`AI_HTTP_LLM_API_KEY`、`AI_HTTP_TTS_API_KEY` 和对应的 `AI_WS_*`。非空环境变量优先于配置中的 `api_key`。
+直接把密钥写入受限配置最便于初次部署。
+
+若选择环境变量，先将对应 `api_key_env` 设为变量名；示例变量为 `AI_HTTP_STT_API_KEY`、`AI_HTTP_LLM_API_KEY`、`AI_HTTP_TTS_API_KEY` 和对应的 `AI_WS_*`。
+
+非空环境变量优先于配置中的 `api_key`。
 
 ### 5. 设置文件权限并验证配置
 
@@ -252,7 +272,9 @@ SH
 
 输出显示当前模式和端口，`websocket` 统一显示为 `ws`。校验范围为 JSON、令牌、上游 URL 和参数范围。
 
-若提示权限不足，用 `namei -l /opt/esp32-voice-gateway/config.json` 检查路径各层权限。虚拟环境中的解释器需要执行权限，不应对全部文件统一设置 `0640`。
+若提示权限不足，用 `namei -l /opt/esp32-voice-gateway/config.json` 检查路径各层权限。
+
+虚拟环境中的解释器需要执行权限，不应对全部文件统一设置 `0640`。
 
 ### 6. 安装 systemd 服务
 
@@ -263,7 +285,9 @@ install -o root -g root -m 0644 deploy/voice-gateway.service.example \
   /etc/systemd/system/voice-gateway.service
 ```
 
-如果服务器已有同名服务，先备份现有单元并核对它的用途、`WorkingDirectory`、`ExecStart` 和自定义环境设置，再更新该单元。模板使用绝对路径，部署目录变化时两处都要修改。
+如果服务器已有同名服务，先备份现有单元并核对它的用途、`WorkingDirectory`、`ExecStart` 和自定义环境设置，再更新该单元。
+
+模板使用绝对路径，部署目录变化时两处都要修改。
 
 如使用环境变量密钥，创建环境文件：
 
@@ -308,20 +332,33 @@ curl -i http://127.0.0.1:8766/health
 
 ### 7. 接入 Apache HTTPS/WSS
 
-本机 `/health` 正常后再配置代理。确认域名 DNS 指向服务器，现有 HTTPS 虚拟主机的 `ServerName` 为 `voice.example.com`，证书覆盖该域名。若域名和证书已经可用，直接修改现有虚拟主机的代理规则。
+本机 `/health` 正常后再配置代理。
+
+确认域名 DNS 指向服务器，现有 HTTPS 虚拟主机的 `ServerName` 为 `voice.example.com`，证书覆盖该域名。
+
+若域名和证书已经可用，直接修改现有虚拟主机的代理规则。
 
 ```sh
 httpd -M | grep -E 'ssl_module|proxy_module|proxy_http_module|proxy_wstunnel_module'
 httpd -S
 ```
 
-本项目示例使用 `mod_proxy`、`mod_proxy_http` 和 `mod_proxy_wstunnel`，HTTPS 还需要 `mod_ssl`。按系统实际配置启用缺失模块；较新 Apache 的 WebSocket 升级也可由 `mod_proxy_http` 处理。[Apache WebSocket 代理说明](https://httpd.apache.org/docs/2.4/mod/mod_proxy_wstunnel.html)。
+本项目示例使用 `mod_proxy`、`mod_proxy_http` 和 `mod_proxy_wstunnel`，HTTPS 还需要 `mod_ssl`。按系统实际配置启用缺失模块。
+
+较新 Apache 的 WebSocket 升级也可由 `mod_proxy_http` 处理。[Apache WebSocket 代理说明](https://httpd.apache.org/docs/2.4/mod/mod_proxy_wstunnel.html)。
 
 编辑 `httpd -S` 所示的域名 HTTPS 虚拟主机，将其中的代理规则替换为 `deploy/apache.conf.example` 的内容，放在 `<VirtualHost ...:443>` 内。
 
 示例文件只包含代理规则。保留虚拟主机现有的 `ServerName`、证书路径和日志设置，并移除重复的 `ProxyPass /`。
 
-模板的 `/ws/` 和 `/` 都指向 `8766`。`/ws/` 必须放在 `/` 前面，因为先匹配的代理规则生效；`/` 为其余路径（包括 `/health`）兜底。[Apache 代理匹配顺序](https://httpd.apache.org/docs/2.4/mod/mod_proxy.html#proxypass)。
+模板的 `/ws/` 和 `/` 都指向 `8766`。
+
+代理规则的顺序如下：
+
+- `/ws/` 放在 `/` 前面，先匹配的规则生效。
+- `/` 为其余路径兜底，包括 `/health`。
+
+[Apache 代理匹配顺序](https://httpd.apache.org/docs/2.4/mod/mod_proxy.html#proxypass)。
 
 ```sh
 httpd -t && systemctl reload httpd
@@ -332,7 +369,9 @@ curl -i https://voice.example.com/health
 
 公网开放 HTTPS 的 443 端口；8766 保持本机监听。
 
-若本机正常而公网返回 503，检查 Apache 错误日志和系统审计日志。启用 SELinux 的系统只有在日志明确显示 httpd 连接后端被拒绝时，才按服务器策略配置 `httpd_can_network_connect` 等权限。
+若本机正常而公网返回 503，检查 Apache 错误日志和系统审计日志。
+
+启用 SELinux 的系统只有在日志明确显示 httpd 连接后端被拒绝时，才按服务器策略配置 `httpd_can_network_connect` 等权限。
 
 ### 8. 验证真实模型与设备
 
@@ -362,9 +401,13 @@ source .venv/bin/activate
 
 #### 准备真实录音：HTTP / WS 通用
 
-**第一步，在电脑或手机上录音。** 录制 3–5 秒语音，例如朗读“你好，请告诉我你能做什么”。保存为 `voice-source.wav` 或 `voice-source.m4a`，播放确认人声清晰。
+**第一步，在电脑或手机上录音。**
 
-**第二步，从电脑上传到服务器。** 在电脑终端进入录音所在文件夹，按文件格式选择一条命令。
+录制 3–5 秒语音，例如朗读“你好，请告诉我你能做什么”。保存为 `voice-source.wav` 或 `voice-source.m4a`，播放确认人声清晰。
+
+**第二步，从电脑上传到服务器。**
+
+在电脑终端进入录音所在文件夹，按文件格式选择一条命令。
 
 WAV：
 
@@ -406,7 +449,11 @@ ffmpeg -version
 
 确认录音文件存在且大小非零、ffmpeg 已安装，再继续转换。
 
-**第四步，在服务器转换为统一测试格式。** 输出固定为 `/tmp/voice-input.wav`，保留原录音文件。下面的 `-y` 允许覆盖之前生成的同名测试输出。
+**第四步，在服务器转换为统一测试格式。**
+
+输出固定为 `/tmp/voice-input.wav`，保留原录音文件。
+
+下面的 `-y` 允许覆盖之前生成的同名测试输出。
 
 ```sh
 VOICE_RECORD_LIMIT=$(python -c 'import json; c=json.load(open("config.json", encoding="utf-8")); print(min(15, c["server"].get("max_record_seconds", 15)))')
@@ -910,4 +957,6 @@ pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-测试使用模拟上游，覆盖 HTTP 请求和响应、历史、限流、失败清理、模式选择、WS 流控和断线回收，以及上游 ASR 分段更新、PCM 拼接和两种 HTTP TTS 格式，不调用真实模型。
+测试使用模拟上游，覆盖 HTTP 请求和响应、历史、限流、失败清理、模式选择、WS 流控和断线回收，以及上游 ASR 分段更新、PCM 拼接和两种 HTTP TTS 格式。
+
+测试不调用真实模型。

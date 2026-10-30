@@ -1,8 +1,14 @@
 # ESP32-S3 主板固件（ESP-IDF）
 
-本项目直接使用 ESP-IDF 6.1，不依赖 Arduino Core。`main/` 中实现了屏幕界面、旋转编码器操作、SHT41 温湿度、INMP441 麦克风、MAX98357A 扬声器、Wi-Fi / NTP、Open-Meteo 天气缓存，以及通过 HTTPS 网关完成的 AI 语音对话。
+本项目直接使用 ESP-IDF 6.1，不依赖 Arduino Core。
 
-适用开发板为 YD-ESP32-23，板卡版本 2022-V1.3，ESP32-S3-N16R8 配置。GPIO 与 [v1.0 接线表](../docs/wiring.md) 一致。工程从 `DevKitC-Demo` 导入，保留原 CMake 项目名及分区布局。
+`main/` 中实现了屏幕界面、旋转编码器操作、SHT41 温湿度、INMP441 麦克风、MAX98357A 扬声器、Wi-Fi / NTP、Open-Meteo 天气缓存，以及通过 HTTPS 或 WSS 网关完成的 AI 语音对话。
+
+适用开发板为 YD-ESP32-23，板卡版本 2022-V1.3，ESP32-S3-N16R8 配置。GPIO 与 [v1.0 接线表](../hardware/docs/wiring.md) 一致。
+
+工程从 `DevKitC-Demo` 导入，保留原 CMake 项目名及分区布局。
+
+后续新增功能、替换硬件及调整任务时，按[固件开发与适配规则](docs/development.md)执行；AI 编程助手的目录约定见 [AGENTS.md](AGENTS.md)。
 
 ## 构建与烧录
 
@@ -14,16 +20,22 @@ idf.py build
 idf.py -p COM3 flash monitor
 ```
 
-`COM3` 替换为实际设备串口；退出串口监视器使用 `Ctrl+]`。`sdkconfig` 已指定 `esp32s3`，通常无需再运行 `set-target`。首次配置会按 `main/idf_component.yml` 和 `dependencies.lock` 下载组件，生成本机的 `managed_components/` 和 `build/`。
+`COM3` 替换为实际设备串口。退出串口监视器使用 `Ctrl+]`。
 
-完整生产构建配置 `sdkconfig` 与默认配置 `sdkconfig.defaults` 一并纳入版本管理；`sdkconfig.old`、构建输出和下载的组件不提交。原目录的 Git 历史、缓存及带本机路径的编辑器配置未导入。
+`sdkconfig` 已指定 `esp32s3`，通常无需再运行 `set-target`。
 
-## 网关配置
+首次配置会按 `main/idf_component.yml` 和 `dependencies.lock` 下载组件，生成本机的 `managed_components/` 和 `build/`。
 
-本机配置保存在 `main/voice_gateway_config.h`，该文件由 Git 忽略。新环境按模板创建：
+完整生产构建配置 `sdkconfig` 与默认配置 `sdkconfig.defaults` 一并纳入版本管理；`sdkconfig.old`、构建输出和下载的组件不提交。
+
+原目录的 Git 历史、缓存及带本机路径的编辑器配置未导入。
+
+## 统一配置
+
+DNS、热点密码、服务参数、网关地址和设备令牌统一保存在工程根目录的 `config.h`，该文件由 Git 忽略。新环境按模板创建：
 
 ```powershell
-Copy-Item main/voice_gateway_config.h.example main/voice_gateway_config.h
+Copy-Item config.h.example config.h
 ```
 
 填写 `VoiceGatewayConfig::URL` 和 `DEVICE_TOKEN`，令牌与仓库根目录 `gateway/config.json` 中的 `server.device_token` 一致：
@@ -31,59 +43,89 @@ Copy-Item main/voice_gateway_config.h.example main/voice_gateway_config.h
 - WS：`wss://voice.example.com/ws/v1/turn`，对应网关 `server.mode: ws`。
 - HTTP：`https://voice.example.com/v1/turn`，对应网关 `server.mode: http`。
 
-示例域名替换为实际部署域名。已有本机配置时直接编辑，配置变更后重新构建烧录。缺少本机配置时仍可构建，AI 页面显示未配置状态。
+配置项按用途分组：
+
+| 分组或字段 | 用途 |
+| --- | --- |
+| `VoiceGatewayConfig` | 网关地址和设备令牌 |
+| `WifiConfig::SETUP_AP_PASSWORD` | 热点密码；留空则随机生成 |
+| `WifiConfig::USE_CUSTOM_DNS` | `true` 使用 `DNS_PRIMARY` / `DNS_SECONDARY`，`false` 使用路由器 DHCP 提供的 DNS |
+| `AppSettings` | 刷新、采样、重连、校时、定位和天气服务参数 |
+| `APP_LOG_LEVEL` | 业务日志等级，默认 `3`（INFO），排障时可改为 `4`（DEBUG） |
+| `APP_DIAGNOSTICS_ENABLED` | 额外诊断采集开关，默认 `1`；设为 `0` 后编译时移除专用统计与耗时测量 |
+
+示例域名替换为实际部署域名。已有本机配置时直接编辑，配置变更后重新构建烧录。
+
+缺少本机配置时使用 `config.h.example` 中的默认参数，AI 页面显示未配置状态。
 
 ## 源码结构
 
-| 文件 | 职责 |
+```text
+firmware/
+├── CMakeLists.txt
+├── sdkconfig / sdkconfig.defaults
+├── partitions.csv
+├── config.h.example             # 统一配置模板
+├── config.h                     # 本机配置，Git 忽略
+├── dependencies.lock
+├── docs/                       # 运行设计、开发规则和设备使用
+├── tests/
+│   ├── test_logic.cpp           # 编译期边界检查
+│   └── check_config_build.py    # 配置构建回归检查
+└── main/
+    ├── app_main.cpp             # 系统启动、服务调度
+    ├── CMakeLists.txt
+    ├── idf_component.yml
+    ├── FONT_LICENSE.txt
+    ├── board/                   # 引脚、屏幕物理参数
+    ├── app/                     # 界面控制、设置、熄屏
+    ├── input/                   # 编码器与按键事件
+    ├── display/                 # 屏幕驱动、画布、主题
+    │   ├── pages/               # 各页面绘制
+    │   └── fonts/               # 字形数据
+    ├── devices/                 # SHT41、RGB 灯
+    ├── audio/                   # I²S 麦克风、扬声器
+    ├── voice/                   # 公共录音与状态、HTTP/WS 协议
+    ├── network/                 # Wi-Fi、手机配网、校时、天气
+    └── diagnostics/             # 资源、耗时、设备日志
+```
+
+模块边界、任务预算、内存与故障处理见[固件运行设计](docs/architecture.md)。
+
+本机 `config.h` 仍使用上述创建方式，不纳入 Git。
+
+## 使用与开发文档
+
+| 用途 | 入口 |
 | --- | --- |
-| `main/app_main.cpp` | 初始化、界面状态、编码器交互与主循环 |
-| `main/project_config.h` | GPIO、显示参数、配网和网络服务配置 |
-| `main/display_ui.cpp`、`gfx_canvas.cpp` | 页面及 RGB565 绘制 |
-| `main/wifi_manager.cpp`、`network_services.cpp` | 手机配网、网络切换、校时和天气 |
-| `main/sensors.cpp`、`microphone.cpp` | 温湿度采集与 I²S 录音 |
-| `main/audio_output.cpp`、`voice_assistant.cpp`、`voice_ws.cpp` | 音频输出、HTTP 对话及 WS 流式对话 |
-| `main/resource_monitor.cpp`、`device_logs.cpp`、`rgb_light.cpp` | 资源监控、设备日志及 RGB 灯 |
-| `partitions.csv` | NVS、8 MiB 应用及存储分区 |
+| Wi-Fi 配网、设备操作和状态界面 | [设备使用说明](docs/usage.md) |
+| 查看串口日志和调整日志等级 | [串口诊断](docs/usage.md#串口诊断) |
+| 模块、任务、内存和故障处理 | [固件运行设计](docs/architecture.md) |
+| 新功能、硬件适配和验证规则 | [开发与适配规则](docs/development.md) |
+| 上板复测与结果 | [整机验收](../docs/acceptance.md#固件重构后的复测) |
 
-## 功能与配置说明
+ESP-IDF 组件管理器在配置项目时解析 `espressif/cjson` 依赖。
 
-`main/project_config.h` 保存这块主板的 GPIO 分配、配网热点密码、DNS 及服务参数；该文件按当前项目约定纳入版本管理。路由器的 Wi-Fi 凭据通过手机配网保存到 NVS，源码不预设默认网络。
+[字形许可](main/FONT_LICENSE.txt)记录本项目原生 RGB565 绘制器所用 5×7 字形数据的许可说明。
 
-ESP-IDF 组件管理器在配置项目时解析 `espressif/cjson` 依赖。`FONT_LICENSE.txt` 是本项目原生 RGB565 绘制器所用 5×7 字形数据的许可说明。`AudioOutput` 管理 MAX98357A 的 AI 语音播放、音量、静音及输出电平。
+`AudioOutput` 管理 MAX98357A 的 AI 语音播放、音量、静音及输出电平。
 
-自定义分区表保持了旧固件 NVS 的地址和大小，以便烧录后继续读取已保存的设置及天气缓存。工厂应用分区保持为 8 MiB，供固件及后续功能使用。Flash 和 PSRAM 参数记录在 `sdkconfig.defaults` 与已纳入版本管理的 `sdkconfig` 中；后者保留这块主板的完整构建配置。
+## 开发检查
 
-语音网关位于仓库的 `gateway/`，部署和接口见[网关说明](../gateway/README.md)。网关通过 `server.mode` 选择 HTTP 或 WebSocket；设备配置 URL 使用 `wss://` 选择流式网关，使用 `https://` 选择 HTTP 网关，不自动回退。首次构建还会由组件管理器解析 `espressif/esp_websocket_client` 1.8.0。
+构建时自动编译 `tests/test_logic.cpp` 的静态断言，检查熄屏计时回绕、录音缓存边界、对话状态重置及 WAV 格式。检查失败会中止构建，测试对象不链接进固件。
 
-设置页最前面新增 `01 NETWORK / Wi-Fi`，原有分组顺延为 DISPLAY、SOUND、LIGHTS、CONTROL。点击进入网络管理，旋转选择，点击打开，长按返回。支持以下操作：
+统一配置文件的新增、编辑和删除均会触发相应增量构建。
 
-- **Scan networks**：异步扫描附近最多 16 条广播网络，显示信号强度；`*` 表示加密，`SAV` 表示已保存。同名网络合并显示。已保存的网络点击直接连接，未保存的加密网络进入手机配网，开放网络可直接连接并保存。
-- **Saved networks**：最多保存 6 个网络；点击网络后可连接、修改密码、忘记网络。连接成功的新网络排到首位；列表已满时先忘记一个网络。修改密码失败保留旧记录，不会自动清除密码或弹出配网。忘记当前网络后断开连接，尝试其他已保存网络；全部忘记后保持未连接状态。
-- **Phone setup**：手动开启受 WPA2 密码保护的 `ESP32-Setup-xxxx` 临时热点。屏幕显示热点名、热点密码和 `http://192.168.4.1`；手机连接该热点，在浏览器打开这个地址。网页可扫描、选择或手动输入网络名称，并输入密码。手机提示“此网络无法访问互联网”时，选择继续使用该 Wi-Fi；必要时暂时关闭手机移动数据或自动切网。无需电脑或重新编译。
+缺少配置时 AI 显示未配置；填入 HTTPS 或 WSS 地址后执行 `idf.py build` 即可。固件烧录前必须填写实际地址与令牌。
 
-配网热点密码由 `main/project_config.h` 的 `WifiConfig::SETUP_AP_PASSWORD` 配置，例如 `"MySetup123"`；填写 8～63 个可打印 ASCII 字符。默认空字符串表示每次开启热点时随机生成密码，不是无密码热点。修改此配置需要重新构建烧录。超过 28 字符时屏幕只提示使用已配置密码，不显示截断的密码。
+在未创建本机私有配置的测试工作区，可执行配置构建回归检查：
 
-新密码只有连接成功并取得 IP 地址后才写入 NVS。失败或 30 秒超时会显示错误并尝试恢复原连接，手机配网热点保留供重试；点击停止或长按返回可关闭热点并取消未完成的配网连接。成功保存后热点自动关闭，网页断开属于正常现象。未在连接过程中时，热点开启 10 分钟后自动关闭；配网或连接期间暂停灭屏计时。关闭热点不影响已成功建立的路由器连接。
+```sh
+python tests/check_config_build.py
+```
 
-网络凭据存放在 NVS 的 `wifi-manager/networks`，首次启动没有预设网络，需要在设置页手动进入手机配网；之后开机使用保存列表，断线按原有 30 秒周期重试并轮换网络。忘记全部网络后保持未连接状态，重启也不会恢复已删除网络。候选密码只写入驱动 RAM，不提前覆盖持久凭据。密码不输出到串口，网页不返回已保存密码；HTTP 配网接口仅接受访问热点本机地址的请求，写操作校验临时会话令牌。当前 NVS 未额外启用加密，不应将其理解为防物理读取的凭据存储。
+脚本使用示例域名和占位令牌，分别构建 HTTP、WS 的诊断开启及关闭状态，再构建默认模板状态。检查产物中的 endpoint、运行参数、诊断函数符号和 WS ACK 消息格式。
 
-屏幕仍使用原来的英文位图字体，非 ASCII 网络名以 `?` 占位；手机网页显示完整名称，实际连接和保存使用原始 UTF-8 名称。SSID 上限 32 字节；密码支持开放网络留空、8～63 字节口令或 64 位十六进制 PSK。不支持企业 Wi-Fi / 认证门户。热点使用默认 `192.168.4.1/24`，路由器若也使用该子网需调整网络规划。
+结束后删除临时配置并生成未配置版本。
 
-烧录后建议依次验证：无保存记录时保持未连接且不自动开启热点；扫描和已保存网络切换；新网络手机配网成功后重启自动连接；错误密码不会覆盖旧密码且允许重试；修改密码成功后重启；忘记单个及全部网络后重启；手动停止热点；配网结束后 AI 对话、校时和天气仍正常。
-
-设备页在 Wi-Fi 卡片上方显示资源监控：CPU0 / CPU1 同行显示最近采样区间的负载，RAM 和 PSRAM 显示已用比例及已用/总量，任务表按 CPU 占用显示前 4 个非空闲任务，并列出当前堆内存分配量（KB，按 1024 字节换算）。每个任务的 CPU 百分比以单个核心满载为 100%，两核总任务负载最多为 200%；任务内存按分配者归属，包含内部堆和 PSRAM，不代表任务的栈水位，也不等于进程独占内存。任务总数包含空闲任务。
-
-在设备页长按进入选择模式，选中资源卡片后点击，可打开完整任务列表。详情包含空闲任务，每秒更新 CPU 与堆内存占用，旋转编码器逐行滚动，点击返回资源卡片。标题右侧显示首个可见任务的序号/总任务数。当前统计容量为 64 个任务，超过容量时会显示统计不可用，不会截断后冒充完整列表。
-
-资源监控与 Wi-Fi 之间的 `STORAGE` 卡片采用紧凑分区表，显示 PART、SIZE、USED、AVAIL、USE%，不显示类型列。长按进入设备选择模式，选中 STORAGE 后点击进入分区选择，旋转选择分区，点击打开详情；详情点击返回表格，表格长按返回设备选择。详情列出类型、容量、已用、可用、占用率、挂载状态和偏移地址，完整保留分区名称。分区从实际分区表读取，最多显示 16 个，超过时提示截断；分区表一次显示 3 行，选择超过可见范围时随选中项滚动，不循环。
-
-当前运行应用分区的 USED 是映像元数据中的固件大小，AVAIL 是该应用分区剩余容量，不代表文件系统可用空间。NVS 的字节占用未知，因此表格对应列显示 `--`；条目占用仅在 NVS 详情中显示，以条目为单位列出已用、空闲和使用率。当前 FAT 分区未挂载，已用/可用/使用率显示 `--`，挂载状态显示 `UNMOUNTED`。K、M 分别按 1024、1048576 字节换算，容量显示经过取整。Flash、分区表和映像信息首次读取后缓存，NVS 在设备资源采样期间每 5 秒刷新，读取失败显示 `--`。
-
-设备页及其任务列表、分区详情、日志页可见时，资源统计每秒采样一次；离开设备页或灭屏后停止 CPU、堆内存、任务列表和 NVS 统计读取，也停止设备日志采集。重新进入时立即刷新资源及 NVS，设备状态和日志按当前状态更新，不补录后台期间的变化；CPU 显示 `--%`，下一次采样后给出区间负载。温湿度采样、联网校时、天气同步、音频和其他页面需要的实时网速等服务继续按各自周期运行，设备页的后台统计不会再由 AI 会话触发。`sdkconfig` 和 `sdkconfig.defaults` 已启用 `CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS`、64 位计时及 `CONFIG_HEAP_TASK_TRACKING`。堆跟踪会增加全局内存及分配/释放开销，离开设备页仅停止读取统计，不会关闭跟踪；统计缓冲区在首次打开时分配并复用，优先使用 PSRAM。
-
-带 Wi-Fi 图标的顶部栏在图标左侧显示实时收发流量合计，每秒按实际采样间隔计算一次。数字与单位分两行，保留一位小数；低于 1 MiB/s 使用 `K/s`，达到后使用 `M/s`（1K=1024 字节，1M=1024K）。数据来自 ESP-NETIF 的接口收发事件，包含协议头及局域网流量，是实际活动流量的估计，不是网络带宽测速；没有流量或断线时显示 `0.0 K/s`。使用已有 `CONFIG_ESP_NETIF_REPORT_DATA_TRAFFIC` 配置，不额外创建采样任务。
-
-迁移后已完成构建和烧录验证。后续构建与烧录按本页流程执行，板上功能复测项目见 [验收记录](../docs/acceptance.md)。
-
-维护说明：当前构建清单仅包含在用的固件模块，电台、整点报时和 AI 串口资源诊断模块均已移除。`chime-on` / `chime-vol` 只作为旧音量、静音设置的读取回退键，旧灭屏设置和天气缓存格式也继续兼容，不会启动已移除功能。资源监视器仍需 FreeRTOS 运行时间统计和堆跟踪配置；后台停止读取统计不会移除这两项基础统计的开销。时区在 `app_setup()` 中统一初始化，NTP 周期由 `sdkconfig` 的 `CONFIG_LWIP_SNTP_UPDATE_DELAY` 设置，当前为 3600000 毫秒。
+已有本机配置时脚本直接退出，不覆盖文件。该检查不连接网关、不烧录设备。

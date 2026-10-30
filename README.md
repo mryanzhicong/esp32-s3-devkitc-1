@@ -6,11 +6,11 @@
 
 ## 实物效果
 
-![v1.0 实物运行效果](docs/images/assembly_v1.0_front.jpg)
+![v1.0 实物运行效果](hardware/docs/images/assembly_v1.0_front.jpg)
 
 左侧 TFT 显示时钟，中央为 ESP32-S3 开发板，右侧为功放、麦克风及通过排线连接的编码器。
 
-![v1.0 裸板正反面](docs/images/pcb_v1.0_bare_board.jpg)
+![v1.0 裸板正反面](hardware/docs/images/pcb_v1.0_bare_board.jpg)
 
 裸板照片上方为顶面，下方为底面；采用哑黑阻焊、白色丝印，下边缘预留天线开口。PCB 渲染图见 [硬件说明](hardware/README.md)。
 
@@ -27,13 +27,15 @@
 | 供电 | 外部稳压 5V 或 USB 5V，JP1 连接开发板与系统 5V 电源网络 |
 | PCB | 130 × 66 mm，FR-4 双层，1.6 mm 板厚，外层铜厚 1 oz，有铅喷锡 |
 
-GPIO、接口针序、供电路径和跳线设置见 [接线与电源](docs/wiring.md)，完整生产参数见 [v1.0 生产记录](hardware/fabrication/v1.0/README.md)。
+GPIO、接口针序、供电路径和跳线设置见 [接线与电源](hardware/docs/wiring.md)，完整生产参数见 [v1.0 生产记录](hardware/fabrication/v1.0/README.md)。
 
 ## 设备固件
 
 固件基于 ESP-IDF 6.1，包含 TFT 界面和时钟、编码器操作、SHT41 温湿度采集、I²S 录音与播放、Wi-Fi 手机配网、NTP 校时、天气缓存、资源监控及 HTTP/WS 语音对话。
 
 源码和完整构建配置位于 `firmware/`，构建、烧录及本机网关配置见 [固件说明](firmware/README.md)。
+
+固件重构已进行构建检查，上板功能复测单独记录，见[验收记录](docs/acceptance.md#固件重构后的复测)。
 
 ## 语音网关
 
@@ -53,37 +55,48 @@ GPIO、接口针序、供电路径和跳线设置见 [接线与电源](docs/wiri
 ## 目录结构
 
 ```text
-esp32-s3-devkitc-1-demo/
+esp32-s3-devkitc-1/
 ├── hardware/
-│   ├── design/                 # 嘉立创 EDA 专业版原理图、PCB 原生工程
-│   ├── fabrication/v1.0/       # 生产 Gerber、BOM、原理图 PDF、DFM 报告
-│   └── docs/                   # 现版引脚表、机械尺寸及历史资料
+│   ├── README.md               # 硬件资料入口
+│   ├── design/                 # 原理图和 PCB 原生工程
+│   ├── fabrication/v1.0/       # Gerber、BOM、原理图 PDF、DFM
+│   └── docs/
+│       ├── wiring.md           # 接线、电源和跳线
+│       ├── assembly.md         # 装配说明
+│       ├── mechanical.md       # 机械尺寸和孔位
 │       ├── pinmap.csv          # 完整引脚表
-│       ├── mechanical.md       # 当前机械尺寸、孔位记录
-│       └── history/v1.0/       # 历史实测、检查及来源记录
-├── firmware/                   # ESP-IDF 6.1 固件、分区表及构建配置
-├── gateway/                    # Python 语音网关、测试和部署模板
+│       ├── images/             # 硬件实拍和渲染图
+│       └── history/v1.0/       # 历史实测与检查资料
+├── firmware/
+│   ├── README.md               # 配置、构建和烧录
+│   ├── AGENTS.md               # 固件修改约定
+│   ├── main/                   # ESP-IDF 固件源码
+│   └── docs/
+│       ├── architecture.md     # 模块、调度和资源设计
+│       ├── development.md      # 开发与适配规则
+│       └── usage.md            # 设备操作和状态界面
+├── gateway/                    # 网关源码、部署及接口说明
 └── docs/
-    ├── architecture.md         # 系统架构概述
-    ├── wiring.md               # GPIO、接口针序、供电和跳线
-    ├── assembly.md             # 装配说明与实物照片
-    ├── protocol.md             # 设备与网关协议导航
-    ├── bring-up.md             # 复刻、上电和联调流程
-    ├── acceptance.md           # 整机验收结果
-    └── images/                 # 裸板、装配实拍及 PCB 渲染图
+    ├── README.md               # 文档总导航与维护约定
+    ├── architecture.md         # 系统整体架构
+    ├── bring-up.md             # 上电和整机联调流程
+    └── acceptance.md           # 历史验收与新版本复测
 ```
 
 ## 资料导航
 
 | 用途 | 入口 |
 | --- | --- |
+| 查阅文档与维护规则 | [文档导航](docs/README.md) |
+| 理解系统整体架构 | [系统架构](docs/architecture.md) |
 | 查看或编辑硬件设计 | [硬件说明](hardware/README.md)、[原生工程入口](hardware/design/esp32-s3-devkitc-1-demo/esp32-s3-devkitc-1-demo.eprj3) |
 | 查看生产资料与工艺 | [v1.0 生产记录](hardware/fabrication/v1.0/README.md) |
-| 接线或配置 GPIO | [接线与电源](docs/wiring.md)、[完整引脚表](hardware/docs/pinmap.csv) |
-| 装配与机械尺寸 | [装配说明](docs/assembly.md)、[机械记录](hardware/docs/mechanical.md) |
+| 接线或配置 GPIO | [接线与电源](hardware/docs/wiring.md)、[完整引脚表](hardware/docs/pinmap.csv) |
+| 装配与机械尺寸 | [装配说明](hardware/docs/assembly.md)、[机械记录](hardware/docs/mechanical.md) |
 | 部署语音网关 | [网关说明](gateway/README.md) |
 | 构建与烧录固件 | [固件说明](firmware/README.md) |
+| 操作设备与手机配网 | [设备使用说明](firmware/docs/usage.md) |
+| 理解固件运行与后续开发 | [运行设计](firmware/docs/architecture.md)、[开发规则](firmware/docs/development.md) |
+| 查看 HTTP / WS 接口 | [HTTP 接口](gateway/README.md#http-模式)、[WS 接口](gateway/README.md#ws-模式) |
 | 复刻与联调 | [上电与联调流程](docs/bring-up.md) |
 | 查看测试结果 | [整机验收记录](docs/acceptance.md) |
-
-装配、供电、启动与网络、TFT、I²C/传感器、编码器、录音与播放、模型链路、异常恢复及 WS 播放验收均已通过。后续可补充软件版本及测量详情，以及按需归档外壳或支架工程。

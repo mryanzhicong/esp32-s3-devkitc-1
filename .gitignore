@@ -10,6 +10,6 @@ __pycache__/
 firmware/build/
 firmware/managed_components/
 firmware/sdkconfig.old
-firmware/main/voice_gateway_config.h
+/firmware/config.h
 /.vscode/
 /firmware/.vscode/

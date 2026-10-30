@@ -1,0 +1,62 @@
+#pragma once
+#include <stdint.h>
+
+// 复制为同目录的 config.h 后修改；config.h 不纳入 Git。
+// 修改后重新执行 idf.py build 并烧录。
+
+// ==================== 语音网关 ====================
+// WSS：wss://voice.example.com/ws/v1/turn
+// HTTPS：https://voice.example.com/v1/turn
+// DEVICE_TOKEN 与服务器 gateway/config.json 的 server.device_token 一致。
+namespace VoiceGatewayConfig {
+constexpr char URL[] = "wss://voice.example.com/ws/v1/turn";
+constexpr char DEVICE_TOKEN[] = "";
+}
+
+// ==================== 配网、DNS 与服务参数 ====================
+// 路由器的名称和密码通过手机配网保存到 NVS，不在源码中预设。
+
+namespace WifiConfig {
+// 手机配网热点密码：填写 8～63 个可打印 ASCII 字符；留空则每次随机生成。
+constexpr char SETUP_AP_PASSWORD[] = "";
+// true：使用下方指定的 DNS；false：使用路由器通过 DHCP 分配的默认 DNS。
+constexpr bool USE_CUSTOM_DNS = true;
+// IP 地址通过 DHCP 自动获取；每次获得地址后重新应用以下 DNS。
+constexpr uint8_t DNS_PRIMARY[] = {114, 114, 114, 114};
+constexpr uint8_t DNS_SECONDARY[] = {8, 8, 8, 8};
+}
+
+namespace AppSettings {
+// 常规页面定时刷新间隔，单位毫秒；首页和语音活动阶段使用 100 ms，交互触发立即刷新。
+constexpr uint32_t DISPLAY_REFRESH_MS = 1000;
+
+// ==================== 传感器采样 ====================
+constexpr uint32_t SENSOR_READ_MS = 5000;
+
+// ==================== Wi-Fi 重连 ====================
+constexpr uint32_t WIFI_RETRY_MS = 30000;
+
+// ==================== 时间与时区 ====================
+// 时区在 app_main.cpp 的 app_main() 中设置；校时周期由
+// sdkconfig 的 CONFIG_LWIP_SNTP_UPDATE_DELAY 控制，单位为毫秒。
+constexpr char NTP_SERVER[] = "ntp.aliyun.com";
+
+// ==================== IP 定位 ====================
+constexpr char IP_LOCATION_URL[] = "http://ip-api.com/json/?fields=status,message,city,lat,lon";
+constexpr uint32_t LOCATION_UPDATE_MS = 6UL * 60 * 60 * 1000;
+
+// ==================== 天气服务 ====================
+constexpr uint32_t WEATHER_UPDATE_MS = 15UL * 60 * 1000;
+constexpr char WEATHER_URL_FORMAT[] =
+    "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+    "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,is_day"
+    "&temperature_unit=celsius&wind_speed_unit=kmh&timeformat=unixtime";
+}
+
+// ==================== 业务日志 ====================
+// 0=关闭，1=错误，2=警告，3=信息，4=调试；不改变 ESP-IDF 组件的日志等级。
+#define APP_LOG_LEVEL 3
+
+// ==================== 额外诊断采集 ====================
+// 1=开启；0=编译移除专用诊断采集。独立于日志等级，不停止业务和界面所需的数据。
+#define APP_DIAGNOSTICS_ENABLED 1

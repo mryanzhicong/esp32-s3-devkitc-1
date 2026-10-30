@@ -1,9 +1,0 @@
-#pragma once
-
-// Copy to voice_gateway_config.h and fill in server.device_token from gateway/config.json.
-// WSS: streaming gateway. HTTPS /v1/turn: explicitly use the existing HTTP gateway.
-// No automatic fallback between these transports.
-namespace VoiceGatewayConfig {
-constexpr char URL[] = "wss://voice.example.com/ws/v1/turn";
-constexpr char DEVICE_TOKEN[] = "";
-}
