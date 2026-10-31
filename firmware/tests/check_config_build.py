@@ -18,6 +18,20 @@ def build(idf: Path) -> bytes:
     return binary.read_bytes()
 
 
+def check_common_artifact(binary: bytes, case: str) -> str:
+    """Check boot diagnostics and heap-tracking safety for every image."""
+    if b"Reset reason: %s (%d); raw_cpu0=0x%x raw_cpu1=0x%x" not in binary:
+        raise RuntimeError(f"{case}: early reset record missing from image")
+    description = json.loads((PROJECT / "build" / "project_description.json").read_text(encoding="utf-8"))
+    symbols = subprocess.run(
+        ["xtensa-esp32s3-elf-nm", "-C", str(PROJECT / "build" / description["app_elf"])],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    if "heap_caps_update_per_task_info_free" in symbols:
+        raise RuntimeError(f"{case}: unsafe heap task tracking path is enabled")
+    return symbols
+
+
 def main() -> None:
     if CONFIG.exists():
         raise SystemExit("Private configuration exists; use a checkout without it. No files changed.")
@@ -49,19 +63,11 @@ def main() -> None:
             with CONFIG.open("x", encoding="utf-8", newline="\n") as target:
                 target.write(owned_content)
             binary = build(idf)
-            if b"Reset reason: %s (%d); raw_cpu0=0x%x raw_cpu1=0x%x" not in binary:
-                raise RuntimeError(f"{case}: early reset record missing from image")
+            symbols = check_common_artifact(binary, case)
             if url.encode() not in binary or other.encode() in binary:
                 raise RuntimeError(f"{mode}: wrong gateway endpoint in image")
             if b"ntp.config-check.invalid" not in binary:
                 raise RuntimeError(f"{mode}: runtime configuration was not applied")
-            description = json.loads((PROJECT / "build" / "project_description.json").read_text(encoding="utf-8"))
-            symbols = subprocess.run(
-                ["xtensa-esp32s3-elf-nm", "-C", str(PROJECT / "build" / description["app_elf"])],
-                check=True, capture_output=True, text=True,
-            ).stdout
-            if "heap_caps_update_per_task_info_free" in symbols:
-                raise RuntimeError(f"{case}: unsafe heap task tracking path is enabled")
             if ("Performance::record(" in symbols) != bool(diagnostics):
                 raise RuntimeError(f"{case}: timing collector does not match diagnostics switch")
             if diagnostics == 0 and "reportDiagnostics()" in symbols:
@@ -74,8 +80,7 @@ def main() -> None:
             if CONFIG.read_text(encoding="utf-8") == owned_content:
                 CONFIG.unlink()
     binary = build(idf)
-    if b"Reset reason: %s (%d); raw_cpu0=0x%x raw_cpu1=0x%x" not in binary:
-        raise RuntimeError("Unconfigured build is missing the early reset record")
+    check_common_artifact(binary, "unconfigured")
     if HTTP_URL.encode() in binary or WS_URL.encode() in binary:
         raise RuntimeError("Unconfigured build still contains a temporary endpoint")
     if b"ntp.config-check.invalid" in binary:

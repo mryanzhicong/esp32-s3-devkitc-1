@@ -14,19 +14,12 @@
 #include <stdio.h>
 #include <string.h>
 
-#if CONFIG_HEAP_TASK_TRACKING
-#include "esp_heap_task_info.h"
-#endif
-
 #if !CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
 #error "Resource monitor requires FreeRTOS runtime statistics"
 #endif
 
 namespace {
 constexpr UBaseType_t kTaskLimit = RESOURCE_TASK_LIMIT;
-#if CONFIG_HEAP_TASK_TRACKING
-constexpr size_t kHeapTaskLimit = kTaskLimit + 8;
-#endif
 constexpr uint32_t kSampleMs = 1000;
 
 struct PreviousTask {
@@ -38,9 +31,6 @@ struct PreviousTask {
 struct SampleBuffers {
   TaskStatus_t tasks[kTaskLimit];
   PreviousTask previous[kTaskLimit];
-#if CONFIG_HEAP_TASK_TRACKING
-  task_stat_t heapTasks[kHeapTaskLimit];
-#endif
   ResourceTaskUsage allTasks[kTaskLimit];
 };
 
@@ -119,7 +109,6 @@ uint16_t cpuTenths(configRUN_TIME_COUNTER_TYPE runtime,
 
 bool ranksBefore(const ResourceTaskUsage &a, const ResourceTaskUsage &b) {
   if (a.cpuTenths != b.cpuTenths) return a.cpuTenths > b.cpuTenths;
-  if (a.memoryBytes != b.memoryBytes) return a.memoryBytes > b.memoryBytes;
   return strcmp(a.name, b.name) < 0;
 }
 
@@ -189,15 +178,6 @@ void sample(uint32_t now) {
   const configRUN_TIME_COUNTER_TYPE elapsed = sampledAt - previousTime;
   const bool cpuReady = baseline && elapsed != 0;
 
-  // 只取每个任务的汇总值，不获取逐块分配明细，也不逐秒申请统计数组。
-  // 必须在 uxTaskGetSystemState 恢复调度器后调用堆跟踪接口。
-#if CONFIG_HEAP_TASK_TRACKING
-  heap_all_tasks_stat_t heapStats{};
-  heapStats.task_count = kHeapTaskLimit;
-  heapStats.stat_arr = buffers->heapTasks;
-  result.taskMemoryValid = heap_caps_get_all_task_stat(&heapStats) == ESP_OK &&
-                           heapStats.task_count < kHeapTaskLimit;
-#endif
   TaskHandle_t idle[2] = {xTaskGetIdleTaskHandleForCore(0),
                          xTaskGetIdleTaskHandleForCore(1)};
   for (UBaseType_t i = 0; i < count; ++i) {
@@ -223,18 +203,6 @@ void sample(uint32_t now) {
     entry.stackFreeMinimumBytes = task.usStackHighWaterMark;
 #endif
     entry.cpuValid = previous != nullptr;
-#if CONFIG_HEAP_TASK_TRACKING
-    if (result.taskMemoryValid) {
-      for (size_t j = 0; j < heapStats.task_count; ++j) {
-        const task_stat_t &stat = buffers->heapTasks[j];
-        if (stat.handle != task.xHandle || !stat.is_alive) continue;
-        entry.memoryBytes = stat.overall_current_usage;
-        // 堆统计已复制名称，可避免稍后再持有任务内部名称指针。
-        snprintf(entry.name, sizeof(entry.name), "%.15s", stat.name);
-        break;
-      }
-    }
-#endif
     buffers->allTasks[result.allTaskCount++] = entry;
     if (!isIdle) addTopTask(result, entry);
   }

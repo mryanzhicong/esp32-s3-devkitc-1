@@ -9,7 +9,6 @@ constexpr uint8_t RESOURCE_TASK_LIMIT = 64;
 struct ResourceTaskUsage {
   char name[16] = {};
   uint16_t cpuTenths = 0;  // 单个核心满载为 1000，即 100.0%。
-  uint32_t memoryBytes = 0;
   uint32_t stackFreeMinimumBytes = 0;
   bool cpuValid = false;
 };
@@ -59,7 +58,6 @@ struct ResourceSnapshot {
   uint8_t listedTasks = 0;
   uint8_t allTaskCount = 0;
   bool tasksValid = false;
-  bool taskMemoryValid = false;
   ResourceTaskUsage tasks[RESOURCE_TOP_TASKS];
   // 缓冲区由监控模块持有；采样和界面绘制均由同一任务顺序执行。
   const ResourceTaskUsage *allTasks = nullptr;
