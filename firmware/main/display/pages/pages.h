@@ -83,7 +83,7 @@ uint8_t cardAtScroll(uint16_t offset);
 void resourceText(GFXcanvas16 &canvas, const char *text, int x, int y, uint16_t color);
 void resourceRight(GFXcanvas16 &canvas, const char *text, int right, int y, uint16_t color);
 void resourceTaskRow(GFXcanvas16 &canvas, const ResourceTaskUsage &task,
-                     int y, bool memoryValid);
+                     int y);
 void drawStorage(GFXcanvas16 &canvas, const StorageReading &storage, int top,
                  bool selecting, uint8_t selection);
 void drawStorageDetail(GFXcanvas16 &canvas, const StorageReading &storage, uint8_t selection);

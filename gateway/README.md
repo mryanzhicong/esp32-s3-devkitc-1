@@ -949,6 +949,34 @@ curl -i http://127.0.0.1:8766/health
 | WS 音频中断、等待后关闭 | 检查设备 ACK、网络、上游报错与服务日志 |
 | 健康正常但对话失败 | 检查所选模式的地址、模型、密钥、权限、额度及音色 |
 
+## WS 上游 TTS 故障定位
+
+`TTS rejected the request` 表示上游返回非零 `base_resp.status_code` 或 `task_failed` 事件。服务日志的 `details` 保留以下诊断字段：
+
+| 字段 | 用途 |
+| --- | --- |
+| `provider`、`event`、`status_code` | 上游阶段、事件和数值错误码 |
+| `trace_id`、`request_id` | 上游提供且符合长度及字符限制的追踪编号 |
+| `tts_phase` | 连接、启动或音频生成阶段 |
+| `text_chunks_sent`、`text_chars_sent` | 已发送文本片段数和字符数 |
+| `blank_chunks_skipped` | 已过滤的纯空白文本片段数 |
+| `audio_bytes_received`、`finish_sent` | 已收到上游音频的字节数及结束事件是否已发送 |
+
+这些诊断字段只写入服务端脱敏日志，设备仍接收固定错误码与简短消息。上游 `status_msg`、响应正文、对话文本和音频内容不写入上述诊断。
+
+`sent_bytes` 和 `ack_bytes` 是网关到设备的计数；`audio_bytes_received` 是上游到网关的计数。发送窗口满时，网关仍在有界缓存内继续读取上游音频，因此未确认字节数接近窗口上限不等于 ACK 故障。结合错误类别判断是上游拒绝、播放确认超时还是其他异常。
+
+TTS 发送器过滤纯空白文本片段。上游失败时保留异常组中的原始错误类别，关闭设备连接、释放轮次，不提交失败轮次的历史，也不自动重放已部分输出的回答；设备重连后可发起新轮次。
+
+排查时记录 `status_code` 与追踪编号，按实际上游服务的错误定义进一步处理。不能仅凭 `TTS rejected the request` 判断限流、配额或内容问题。
+
+更新网关源码后重启服务，再复现并检查日志：
+
+```sh
+systemctl restart voice-gateway.service
+journalctl -u voice-gateway.service -n 80 --no-pager
+```
+
 ## 本地测试
 
 ```sh
@@ -960,3 +988,5 @@ python -m pytest tests -q
 测试使用模拟上游，覆盖 HTTP 请求和响应、历史、限流、失败清理、模式选择、WS 流控和断线回收，以及上游 ASR 分段更新、PCM 拼接和两种 HTTP TTS 格式。
 
 测试不调用真实模型。
+
+WS 回归还覆盖纯空白 TTS 片段过滤、上游拒绝诊断与脱敏、部分音频输出后的失败清理和重连，以及设备 ACK 窗口满时继续读取上游。

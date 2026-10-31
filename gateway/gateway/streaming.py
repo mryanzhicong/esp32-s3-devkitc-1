@@ -18,7 +18,9 @@ logger = logging.getLogger("uvicorn.error")
 async def provider_call(stage: str, operation):
     try:
         return await operation
-    except (GatewayError, TimeoutError):
+    except (GatewayError, TimeoutError, BaseExceptionGroup):
+        # TaskGroup failures already carry the individual provider errors.
+        # Wrapping them here would hide their code behind UPSTREAM_FAILED.
         raise
     except Exception as exc:
         raise GatewayError("UPSTREAM_FAILED", f"{stage} failed") from exc

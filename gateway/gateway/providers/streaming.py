@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 import httpx
@@ -25,10 +26,26 @@ async def provider_event(ws, label: str, timeout: float) -> dict:
         raise GatewayError("PROVIDER_PROTOCOL", f"{label} returned invalid JSON") from exc
     if not isinstance(value, dict):
         raise GatewayError("PROVIDER_PROTOCOL", f"{label} returned invalid event")
-    response = value.get("base_resp") or {}
-    if not isinstance(response, dict) or response.get("status_code", 0) != 0 or value.get("event") == "task_failed":
-        # Do not relay upstream account details, keys or arbitrary error bodies.
-        raise GatewayError("PROVIDER_REJECTED", f"{label} rejected the request")
+    response = value.get("base_resp", {})
+    if not isinstance(response, dict):
+        raise GatewayError("PROVIDER_PROTOCOL", f"{label} returned invalid base_resp")
+    status = response.get("status_code", 0)
+    if type(status) is not int:
+        raise GatewayError("PROVIDER_PROTOCOL", f"{label} returned invalid status code")
+    if status != 0 or value.get("event") == "task_failed":
+        # Keep only bounded identifiers and numeric codes, never status_msg,
+        # account details, text, audio or the complete provider response.
+        event = value.get("event")
+        known_events = {"connected_success", "task_started", "task_continued",
+                        "task_finished", "task_failed", "result_final"}
+        diagnostics = {"provider": label, "event": event if isinstance(event, str) and event in known_events else "unknown"}
+        if -(10 ** 9) <= status <= 10 ** 9:
+            diagnostics["status_code"] = status
+        for field in ("trace_id", "request_id"):
+            identifier = value.get(field)
+            if isinstance(identifier, str) and re.fullmatch(r"[A-Za-z0-9_-]{8,96}", identifier):
+                diagnostics[field] = identifier
+        raise GatewayError("PROVIDER_REJECTED", f"{label} rejected the request", diagnostics=diagnostics)
     return value
 
 
@@ -173,16 +190,35 @@ async def complete(config: dict, assistant: dict, history: list, text: str, chun
 
 
 async def synthesize(config: dict, chunks: asyncio.Queue, output: Callable[[bytes], Awaitable[None]]):
+    progress = {"tts_phase": "connecting", "text_chunks_sent": 0,
+                "text_chars_sent": 0, "blank_chunks_skipped": 0,
+                "audio_bytes_received": 0, "finish_sent": False}
+    try:
+        await _synthesize(config, chunks, output, progress)
+    except Exception as exc:
+        def annotate(error):
+            if isinstance(error, BaseExceptionGroup):
+                for child in error.exceptions:
+                    annotate(child)
+            elif isinstance(error, GatewayError):
+                error.diagnostics.update(progress)
+        annotate(exc)
+        raise
+
+
+async def _synthesize(config, chunks, output, progress):
     timeout = float(config.get("timeout_seconds", 60))
     rate = int(config["sample_rate"])
     async with open_provider(config, tts=True) as ws:
         await expect(ws, "connected_success", "TTS", timeout)
+        progress["tts_phase"] = "starting"
         await ws.send(json.dumps({
             "event": "task_start", "model": config["model"],
             "voice_setting": {"voice_id": config["voice_id"], "speed": config.get("speed", 1), "vol": config.get("vol", 1), "pitch": config.get("pitch", 0)},
             "audio_setting": {"format": "pcm", "sample_rate": rate, "channel": 1},
         }, ensure_ascii=False))
         await expect(ws, "task_started", "TTS", timeout)
+        progress["tts_phase"] = "streaming"
         sent_finish = False
         total = 0
         tail = b""
@@ -194,14 +230,24 @@ async def synthesize(config: dict, chunks: asyncio.Queue, output: Callable[[byte
                 if text is None:
                     sent_finish = True
                     await ws.send('{"event":"task_finish"}')
+                    progress["finish_sent"] = True
                     return
+                if not isinstance(text, str):
+                    raise GatewayError("PROVIDER_PROTOCOL", "TTS text chunk must be a string")
+                if not text.strip():
+                    progress["blank_chunks_skipped"] += 1
+                    continue
                 await ws.send(json.dumps({"event": "task_continue", "text": text}, ensure_ascii=False))
+                progress["text_chunks_sent"] += 1
+                progress["text_chars_sent"] += len(text)
 
         async def receive_audio():
             nonlocal total, tail
             while True:
                 item = await provider_event(ws, "TTS", timeout)
                 info = item.get("extra_info") or {}
+                if not isinstance(info, dict):
+                    raise GatewayError("PROVIDER_PROTOCOL", "TTS returned invalid audio metadata")
                 if info and (info.get("audio_format", "pcm") != "pcm" or info.get("audio_channel", 1) != 1 or info.get("audio_sample_rate", rate) != rate):
                     raise GatewayError("AUDIO_FORMAT", "TTS returned an unexpected audio format")
                 data = item.get("data") or {}
@@ -214,6 +260,7 @@ async def synthesize(config: dict, chunks: asyncio.Queue, output: Callable[[byte
                     tail = pcm[len(pcm) & ~1:]
                     pcm = pcm[:len(pcm) & ~1]
                     total += len(pcm)
+                    progress["audio_bytes_received"] = total
                     if total > rate * 2 * 120:
                         raise GatewayError("AUDIO_LIMIT", "TTS audio exceeds 120 seconds")
                     for offset in range(0, len(pcm), 2048):

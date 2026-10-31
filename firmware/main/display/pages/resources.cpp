@@ -25,7 +25,7 @@ void draw(GFXcanvas16 &canvas, const ResourceSnapshot &resources, uint8_t offset
   resourceRight(canvas, counter, 228, 55, muted);
   resourceText(canvas, "TASK", 20, 95, muted);
   resourceRight(canvas, "CPU%", 145, 95, muted);
-  resourceRight(canvas, "MEM(KB)", 220, 95, muted);
+  resourceRight(canvas, "STACK(B)", 220, 95, muted);
   canvas.drawFastHLine(20, 108, 200, border);
   if (!resources.tasksValid || !resources.allTasks) {
     resourceText(canvas, "TASK STATS UNAVAILABLE", 20, 125, text);
@@ -35,7 +35,7 @@ void draw(GFXcanvas16 &canvas, const ResourceSnapshot &resources, uint8_t offset
     const uint8_t visible = min<uint8_t>(DisplayUI::RESOURCE_TASK_PAGE_ROWS, count - first);
     for (uint8_t row = 0; row < visible; ++row) {
       StatusScreen::resourceTaskRow(canvas, resources.allTasks[first + row],
-                                   117 + row * 14, resources.taskMemoryValid);
+                                   117 + row * 14);
     }
   }
   canvas.drawFastHLine(14, 307, 212, border);

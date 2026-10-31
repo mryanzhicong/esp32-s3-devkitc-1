@@ -52,12 +52,17 @@ Diagnostics diagnostics;
 #endif
 
 void state(VoiceStage stage, const char *message) {
+#if APP_DIAGNOSTICS_ENABLED
+  char failure[sizeof(diagnostics.failure)] = {};
+  if (stage == VoiceStage::Error)
+    snprintf(failure, sizeof(failure), "%.31s", message);
+#endif
   portENTER_CRITICAL(&lock);
   conversation.transition(stage, uptime_ms(), message);
 #if APP_DIAGNOSTICS_ENABLED
   if (stage == VoiceStage::Error) {
     ++diagnostics.failures;
-    snprintf(diagnostics.failure, sizeof(diagnostics.failure), "%.31s", message);
+    memcpy(diagnostics.failure, failure, sizeof(failure));
   }
 #endif
   portEXIT_CRITICAL(&lock);
@@ -66,13 +71,17 @@ void state(VoiceStage stage, const char *message) {
 #endif
 }
 void fail(const char *message, const char *diagnosticMessage = nullptr) {
+#if APP_DIAGNOSTICS_ENABLED
+  char failure[sizeof(diagnostics.failure)] = {};
+  snprintf(failure, sizeof(failure), "%.31s",
+           diagnosticMessage ? diagnosticMessage : message);
+#endif
   portENTER_CRITICAL(&lock);
   if (conversation.status.workerActive && !fault) {
     fault = true; conversation.transition(VoiceStage::Error, uptime_ms(), message);
 #if APP_DIAGNOSTICS_ENABLED
     ++diagnostics.failures;
-    snprintf(diagnostics.failure, sizeof(diagnostics.failure), "%.31s",
-             diagnosticMessage ? diagnosticMessage : message);
+    memcpy(diagnostics.failure, failure, sizeof(failure));
 #endif
   }
   portEXIT_CRITICAL(&lock);

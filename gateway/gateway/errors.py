@@ -1,5 +1,6 @@
 """Public errors, authentication and private diagnostic redaction."""
 
+import json
 import os
 import re
 import secrets
@@ -8,9 +9,11 @@ SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 class GatewayError(Exception):
-    def __init__(self, code: str, message: str, status: int = 502):
+    def __init__(self, code: str, message: str, status: int = 502, *, diagnostics: dict | None = None):
         super().__init__(message)
         self.code, self.status = code, status
+        # Private metadata is rendered only in the server's redacted log.
+        self.diagnostics = dict(diagnostics or {})
 
 
 def api_key(config: dict) -> str:
@@ -50,7 +53,10 @@ def failure_details(exc: BaseException, config: dict) -> str:
             for child in error.exceptions:
                 visit(child)
         else:
-            parts.append(f"{type(error).__name__}: {error}")
+            detail = f"{type(error).__name__}: {error}"
+            if isinstance(error, GatewayError) and error.diagnostics:
+                detail += " diagnostics=" + json.dumps(error.diagnostics, ensure_ascii=True, sort_keys=True)
+            parts.append(detail)
             if error.__cause__ is not None:
                 visit(error.__cause__)
 

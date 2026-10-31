@@ -75,7 +75,7 @@ void resourceMemoryRow(GFXcanvas16 &canvas, int top, const char *label,
 }
 
 void resourceTaskRow(GFXcanvas16 &canvas, const ResourceTaskUsage &task,
-                     int y, bool memoryValid) {
+                     int y) {
   const uint16_t text = rgb(230, 246, 248);
   char value[32];
   resourceText(canvas, task.name, 20, y, text);
@@ -85,11 +85,12 @@ void resourceTaskRow(GFXcanvas16 &canvas, const ResourceTaskUsage &task,
              static_cast<unsigned>(task.cpuTenths % 10));
   else snprintf(value, sizeof(value), "--");
   resourceRight(canvas, value, 145, y, text);
-  if (memoryValid)
-    snprintf(value, sizeof(value), "%lu.%lu",
-             static_cast<unsigned long>(task.memoryBytes / 1024),
-             static_cast<unsigned long>((task.memoryBytes % 1024) * 10 / 1024));
-  else snprintf(value, sizeof(value), "--");
+#if APP_DIAGNOSTICS_ENABLED
+  snprintf(value, sizeof(value), "%lu",
+           static_cast<unsigned long>(task.stackFreeMinimumBytes));
+#else
+  snprintf(value, sizeof(value), "--");
+#endif
   resourceRight(canvas, value, 220, y, text);
 }
 
@@ -122,14 +123,14 @@ void drawResources(GFXcanvas16 &canvas, const ResourceSnapshot &resources, int t
   canvas.drawFastHLine(20, top + 104, 200, border);
   resourceText(canvas, "TASK", 20, top + 112, muted);
   resourceRight(canvas, "CPU%", 145, top + 112, muted);
-  resourceRight(canvas, "MEM(KB)", 220, top + 112, muted);
+  resourceRight(canvas, "STACK(B)", 220, top + 112, muted);
   if (!resources.tasksValid) {
     resourceText(canvas, "TASK STATS UNAVAILABLE", 20, top + 126, muted);
   } else {
     for (uint8_t i = 0; i < resources.listedTasks; ++i) {
       const ResourceTaskUsage &task = resources.tasks[i];
       const int y = top + 126 + i * 14;
-      resourceTaskRow(canvas, task, y, resources.taskMemoryValid);
+      resourceTaskRow(canvas, task, y);
     }
   }
   snprintf(value, sizeof(value), "TOP %u/%u TASKS",

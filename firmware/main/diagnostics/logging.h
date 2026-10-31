@@ -30,7 +30,7 @@ struct StartupStatus {
   bool microphone = false;
   bool voice = false;
 };
-// Configure business tags and prevent transport diagnostics dumping credentials.
+// Configure tags, suppress credential dumps, and print the reset cause once.
 void begin();
 void startupSummary(const StartupStatus &status);
 }

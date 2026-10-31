@@ -134,13 +134,17 @@ void Provisioning::stop() {
 }
 bool Provisioning::active() { return server != nullptr; }
 void Provisioning::setMessage(const char *value) {
+  char message[sizeof(webMessage)] = {};
+  snprintf(message, sizeof(message), "%s", value);
   portENTER_CRITICAL(&lock);
-  snprintf(webMessage, sizeof(webMessage), "%s", value);
+  memcpy(webMessage, message, sizeof(webMessage));
   portEXIT_CRITICAL(&lock);
 }
 void Provisioning::setTarget(const char *value) {
+  char target[sizeof(webTarget)] = {};
+  snprintf(target, sizeof(target), "%s", value);
   portENTER_CRITICAL(&lock);
-  snprintf(webTarget, sizeof(webTarget), "%s", value);
+  memcpy(webTarget, target, sizeof(webTarget));
   portEXIT_CRITICAL(&lock);
 }
 void Provisioning::setNetworks(const AccessPoint *items, uint8_t count) {

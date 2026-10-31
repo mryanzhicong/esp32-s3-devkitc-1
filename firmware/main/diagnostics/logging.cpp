@@ -3,12 +3,38 @@
 #include "voice/assistant.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
+#include "esp_rom_sys.h"
+#include "esp_system.h"
 
 #ifndef APP_LOG_LEVEL
 #define APP_LOG_LEVEL CONFIG_LOG_DEFAULT_LEVEL
 #endif
 static_assert(APP_LOG_LEVEL >= ESP_LOG_NONE && APP_LOG_LEVEL <= ESP_LOG_DEBUG,
               "APP_LOG_LEVEL must be 0 (off) through 4 (debug)");
+
+namespace {
+const char *resetReasonName(esp_reset_reason_t reason) {
+  switch (reason) {
+    case ESP_RST_UNKNOWN: return "UNKNOWN";
+    case ESP_RST_POWERON: return "POWERON";
+    case ESP_RST_EXT: return "EXT";
+    case ESP_RST_SW: return "SW";
+    case ESP_RST_PANIC: return "PANIC";
+    case ESP_RST_INT_WDT: return "INT_WDT";
+    case ESP_RST_TASK_WDT: return "TASK_WDT";
+    case ESP_RST_WDT: return "WDT";
+    case ESP_RST_DEEPSLEEP: return "DEEPSLEEP";
+    case ESP_RST_BROWNOUT: return "BROWNOUT";
+    case ESP_RST_SDIO: return "SDIO";
+    case ESP_RST_USB: return "USB";
+    case ESP_RST_JTAG: return "JTAG";
+    case ESP_RST_EFUSE: return "EFUSE";
+    case ESP_RST_PWR_GLITCH: return "PWR_GLITCH";
+    case ESP_RST_CPU_LOCKUP: return "CPU_LOCKUP";
+    default: return "UNRECOGNIZED";
+  }
+}
+}
 
 void Logging::begin() {
   constexpr const char *tags[] = {
@@ -26,6 +52,16 @@ void Logging::begin() {
   // Keep raw HTTP headers disabled even if the SDK default is changed to DEBUG.
   if (esp_log_level_get("HTTP_CLIENT") > ESP_LOG_INFO)
     esp_log_level_set("HTTP_CLIENT", ESP_LOG_INFO);
+
+  // Emit before NVS/peripheral/network initialization. Keep this single boot
+  // record even when business logging or optional diagnostics are disabled.
+  const auto reason = esp_reset_reason();
+  esp_log_level_set(LogTags::Boot, ESP_LOG_INFO);
+  ESP_LOGI(LogTags::Boot, "Reset reason: %s (%d); raw_cpu0=0x%x raw_cpu1=0x%x",
+           resetReasonName(reason), static_cast<int>(reason),
+           static_cast<unsigned>(esp_rom_get_reset_reason(0)),
+           static_cast<unsigned>(esp_rom_get_reset_reason(1)));
+  esp_log_level_set(LogTags::Boot, static_cast<esp_log_level_t>(APP_LOG_LEVEL));
 }
 
 void Logging::startupSummary(const StartupStatus &status) {

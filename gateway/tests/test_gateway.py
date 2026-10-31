@@ -380,3 +380,225 @@ def test_openai_tts_and_provider_rejection():
                 await HttpProviders(settings, client).synthesize("你好")
             assert "403" in str(error.value) and "private" not in str(error.value)
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("event", [
+    {"event": "task_failed", "base_resp": {"status_code": 1002, "status_msg": "private account and text"}},
+    {"event": "task_continued", "base_resp": {"status_code": 2013}},
+    {"event": "task_failed"},
+])
+def test_provider_rejection_keeps_private_codes_without_response_body(event):
+    from gateway.errors import public_error
+    from gateway.providers.streaming import provider_event
+
+    event = {**event, "trace_id": "trace_0123456789", "data": {"text": "private reply"}}
+
+    class Socket:
+        async def recv(self):
+            return json.dumps(event)
+
+    async def scenario():
+        with pytest.raises(GatewayError) as caught:
+            await provider_event(Socket(), "TTS", 1)
+        error = caught.value
+        assert error.code == "PROVIDER_REJECTED"
+        assert error.diagnostics["status_code"] == event.get("base_resp", {}).get("status_code", 0)
+        detail = failure_details(error, validate(config("ws")))
+        assert "trace_0123456789" in detail
+        assert "private account" not in detail and "private reply" not in detail
+        assert str(public_error(error)) == "TTS rejected the request"
+        assert "trace_" not in str(error)
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("response", [[], None, {"status_code": "1002"}, {"status_code": False}])
+def test_provider_invalid_status_is_protocol_error(response):
+    from gateway.providers.streaming import provider_event
+
+    class Socket:
+        async def recv(self):
+            return json.dumps({"base_resp": response})
+
+    async def scenario():
+        with pytest.raises(GatewayError) as caught:
+            await provider_event(Socket(), "TTS", 1)
+        assert caught.value.code == "PROVIDER_PROTOCOL"
+    asyncio.run(scenario())
+
+
+def test_provider_diagnostics_redact_credentials_and_reject_unbounded_ids():
+    from gateway.providers.streaming import provider_event
+
+    class Socket:
+        async def recv(self):
+            return json.dumps({"event": "task_failed", "trace_id": TOKEN,
+                               "request_id": "invalid\n" + "x" * 1000,
+                               "base_resp": {"status_code": 1002, "status_msg": TOKEN}})
+
+    async def scenario():
+        with pytest.raises(GatewayError) as caught:
+            await provider_event(Socket(), "TTS", 1)
+        assert "request_id" not in caught.value.diagnostics
+        assert TOKEN not in failure_details(caught.value, validate(config("ws")))
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("reject_after_audio", [False, True])
+def test_tts_skips_blank_chunks_and_tracks_midstream_rejection(monkeypatch, reject_after_audio):
+    from contextlib import asynccontextmanager
+    from gateway.errors import public_error
+    from gateway.providers import streaming
+
+    class Socket:
+        def __init__(self):
+            self.events = asyncio.Queue()
+            self.events.put_nowait({"event": "connected_success"})
+            self.sent = []
+            self.closed = False
+
+        async def recv(self):
+            return json.dumps(await self.events.get())
+
+        async def send(self, raw):
+            event = json.loads(raw)
+            self.sent.append(event)
+            if event["event"] == "task_start":
+                self.events.put_nowait({"event": "task_started"})
+            elif event["event"] == "task_continue":
+                assert event["text"].strip(), "blank text must not reach TTS"
+                self.events.put_nowait({"event": "task_continued", "data": {"audio": "01000200"}})
+            elif event["event"] == "task_finish":
+                result = ({"event": "task_failed", "trace_id": "trace_0123456789",
+                           "base_resp": {"status_code": 1002, "status_msg": "private response"}}
+                          if reject_after_audio else {"event": "task_finished"})
+                self.events.put_nowait(result)
+
+    sockets = []
+
+    @asynccontextmanager
+    async def open_socket(config, *, tts=False):
+        socket = Socket()
+        sockets.append(socket)
+        try:
+            yield socket
+        finally:
+            socket.closed = True
+
+    monkeypatch.setattr(streaming, "open_provider", open_socket)
+
+    async def scenario():
+        chunks = asyncio.Queue()
+        for text in ("  \n", "hello", "\t", None):
+            chunks.put_nowait(text)
+        audio = []
+
+        async def output(pcm):
+            audio.append(pcm)
+
+        if reject_after_audio:
+            with pytest.raises(ExceptionGroup) as caught:
+                await streaming.synthesize(validate(config("ws"))["tts"], chunks, output)
+            error = public_error(caught.value)
+            assert error.diagnostics["audio_bytes_received"] == 4
+            assert error.diagnostics["text_chunks_sent"] == 1
+            assert error.diagnostics["text_chars_sent"] == 5
+            assert error.diagnostics["blank_chunks_skipped"] == 2
+            assert error.diagnostics["finish_sent"] is True
+            assert error.diagnostics["tts_phase"] == "streaming"
+            assert "1002" in failure_details(caught.value, validate(config("ws")))
+        else:
+            await streaming.synthesize(validate(config("ws"))["tts"], chunks, output)
+        assert b"".join(audio) == b"\x01\x00\x02\x00"
+        assert [e["event"] for e in sockets[0].sent] == ["task_start", "task_continue", "task_finish"]
+        assert sockets[0].closed
+    asyncio.run(scenario())
+
+
+def test_upstream_audio_is_drained_while_device_ack_window_is_full(monkeypatch):
+    from gateway import streaming
+
+    async def scenario():
+        generated, full = asyncio.Event(), asyncio.Event()
+        sent = 0
+
+        class Socket:
+            async def send_bytes(self, data):
+                nonlocal sent
+                sent += len(data)
+                if sent == 4096:
+                    full.set()
+
+        async def synthesize(config, text, output):
+            for _ in range(16):
+                await output(b"\x00" * 2048)
+            generated.set()
+
+        monkeypatch.setattr(streaming, "synthesize", synthesize)
+        runtime = Runtime(validate(config("ws")))
+        runtime.config["server"]["audio_window_bytes"] = 4096
+        connection = streaming.Connection(Socket(), runtime, "test")
+        task = asyncio.create_task(streaming.stream_speech({"sample_rate": 32000}, asyncio.Queue(), connection.send_audio))
+        try:
+            await asyncio.wait_for(generated.wait(), 1)
+            await asyncio.wait_for(full.wait(), 1)
+            assert not task.done() and sent == 4096
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    asyncio.run(scenario())
+
+
+def test_midstream_tts_failure_releases_session_and_allows_reconnect(fake_streaming, monkeypatch, caplog):
+    from gateway import streaming
+
+    delivered = asyncio.Event()
+    send_audio = streaming.Connection.send_audio
+
+    async def tracked_send(self, pcm):
+        await send_audio(self, pcm)
+        delivered.set()
+
+    async def fail_tts(config, chunks, output):
+        await chunks.get()
+        await output(b"\x01\x00" * 100)
+        await delivered.wait()
+        raise GatewayError("PROVIDER_REJECTED", "TTS rejected the request",
+                           diagnostics={"status_code": 1002, "trace_id": "trace_0123456789"})
+
+    monkeypatch.setattr(streaming.Connection, "send_audio", tracked_send)
+    monkeypatch.setattr(streaming, "synthesize", fail_tts)
+    app = create_app(config("ws"))
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/v1/turn", headers=headers()) as socket:
+            socket.receive_json()
+            socket.send_json({"type": "text", "text": "hello"})
+            kinds = []
+            while True:
+                message = socket.receive()
+                if message.get("bytes") is not None:
+                    assert len(message["bytes"]) == 200
+                    kinds.append("pcm")
+                    continue
+                control = json.loads(message["text"])
+                kinds.append(control["type"])
+                if control["type"] == "error":
+                    assert control == {"type": "error", "code": "PROVIDER_REJECTED", "message": "TTS rejected the request"}
+                    break
+            assert "pcm" in kinds and "done" not in kinds and "audio_end" not in kinds
+            with pytest.raises(WebSocketDisconnect):
+                socket.receive_json()
+        assert app.state.runtime.active == 0
+        assert app.state.runtime.connections == 0
+        assert app.state.runtime.sessions["test"].history == []
+        assert "1002" in caplog.text and "trace_0123456789" in caplog.text
+
+        async def successful_tts(config, chunks, output):
+            while await chunks.get() is not None:
+                await output(b"\x01\x00" * 100)
+
+        monkeypatch.setattr(streaming, "synthesize", successful_tts)
+        with client.websocket_connect("/ws/v1/turn", headers=headers()) as socket:
+            assert socket.receive_json()["type"] == "ready"
+            socket.send_json({"type": "text", "text": "hello"})
+            assert consume(socket)[0] == 200
+        assert len(app.state.runtime.sessions["test"].history) == 2

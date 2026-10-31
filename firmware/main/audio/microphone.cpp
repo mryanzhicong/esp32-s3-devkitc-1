@@ -45,11 +45,14 @@ void task(void *) {
     }
     int ch=raw[1]>raw[0]?1:0;
     float rms=count?sqrt(energy[ch]/count)/8388608.0f:0;
+    // Math/library work must not extend the interrupt-disabled section.
+    const uint8_t level = meter(rms);
+    const uint8_t peakLevel = meter(peak[ch]/8388608.0f);
     portENTER_CRITICAL(&statusLock);
     latest.receiving=raw[0] || raw[1];
     latest.channel=latest.receiving?ch+1:0;
-    latest.level=meter(rms);
-    latest.peak=meter(peak[ch]/8388608.0f);
+    latest.level=level;
+    latest.peak=peakLevel;
     latest.framesRead+=count;
     const auto sink = pcmSink;
     void *const sinkContext = pcmSinkContext;
