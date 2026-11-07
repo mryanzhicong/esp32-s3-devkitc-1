@@ -4,6 +4,7 @@
 #include "devices/ds3231.h"
 #include "devices/sht41.h"
 #include "network/network.h"
+#include "network/wifi.h"
 #include "audio/speaker.h"
 #include "audio/microphone.h"
 #include "voice/assistant.h"
@@ -43,9 +44,9 @@ extern "C" void app_main() {
   if (!startup.network) ESP_LOGE(LogTags::Boot, "Network initialization failed");
   if (!startup.speaker) ESP_LOGE(LogTags::Speaker, "Initialization failed");
   if (!startup.microphone) ESP_LOGE(LogTags::Microphone, "Initialization failed");
-  VoiceAssistant::setNetworkConnected(NetworkServices::wifi().connected);
+  VoiceAssistant::setNetworkConnected(NetworkServices::connected());
   startup.voice = VoiceAssistant::begin(
-      AppController::voiceEnabled() && NetworkServices::wifi().enabled);
+      AppController::voiceEnabled() && WifiManager::isEnabled());
   Logging::startupSummary(startup);
   for (;;) {
     {

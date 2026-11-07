@@ -57,7 +57,9 @@ void updateTraffic(uint32_t now) {
 
 void onWifi(void *, esp_event_base_t base, int32_t id, void *data) {
   WifiManager::onEvent(base, id, data);
-  if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+  if (base == WIFI_EVENT && id == WIFI_EVENT_STA_STOP) {
+    linkConnected = false;
+  } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
     linkConnected = false;
     const auto *event = static_cast<wifi_event_sta_disconnected_t *>(data);
     ESP_LOGW(LogTags::Wifi, "Disconnected, reason=%u", event ? event->reason : 0);
@@ -134,7 +136,7 @@ void NetworkServices::update(uint32_t now) {
 WifiStatus NetworkServices::wifi() {
   WifiStatus result;
   result.enabled = WifiManager::isEnabled();
-  result.connected = result.enabled && WifiManager::isLinked() && linkConnected.load();
+  result.connected = connected();
   result.speedAvailable = trafficReportingReady && result.enabled;
   result.bytesPerSecond = result.connected ? trafficBytesPerSecond : 0;
   if (!result.enabled) {
@@ -159,7 +161,7 @@ WifiStatus NetworkServices::wifi() {
   return result;
 }
 bool NetworkServices::connected() {
-  return WifiManager::isEnabled() && WifiManager::isLinked() && linkConnected.load();
+  return WifiManager::isLinked() && linkConnected.load();
 }
 bool NetworkServices::available() { return initialized; }
 ClockReading NetworkServices::clock() { return ClockService::reading(); }

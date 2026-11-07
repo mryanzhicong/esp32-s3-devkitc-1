@@ -412,10 +412,14 @@ void task(void *) {
 }
 }
 
+bool VoiceWs::configFits(const char *url, const char *token) {
+  return strlen(url) < sizeof(uri) && strlen(token) <= 256;
+}
+
 bool VoiceWs::begin(const char *url, const char *token, const char *session, bool connected) {
   networkConnected = connected;
   if (worker) return true;
-  if (strlen(url) >= sizeof(uri) || strlen(token) > 256 || strpbrk(token, "\r\n")) {
+  if (!configFits(url, token) || strpbrk(token, "\r\n")) {
     state(VoiceStage::Error, "WS CONFIG INVALID"); return false;
   }
   snprintf(uri, sizeof(uri), "%s", url);

@@ -8,6 +8,7 @@
 #include "esp_random.h"
 #include "nvs.h"
 #include <algorithm>
+#include <atomic>
 #include <stdio.h>
 #include <string.h>
 
@@ -36,7 +37,9 @@ char target[33] = {}, message[64] = "", apName[33] = {}, apPassword[64] = {}, cs
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 bool startedEvent = false, ipEvent = false, disconnectEvent = false, scanEvent = false;
 uint8_t disconnectReason = 0;
-bool scanning = false, linked = false, radioEnabled = true;
+bool scanning = false, radioEnabled = true;
+// The weather task reads this flag. A stopped radio always leaves it false.
+std::atomic<bool> linked{false};
 Credential attempt{};
 bool attempting = false, switching = false;
 uint32_t attemptAt = 0, switchAt = 0, lastAutomaticAt = 0, setupAt = 0;
@@ -303,7 +306,7 @@ void WifiManager::update(uint32_t now) {
 }
 void WifiManager::open() { go(Page::Home); }
 bool WifiManager::isEnabled() { return radioEnabled; }
-bool WifiManager::isLinked() { return linked; }
+bool WifiManager::isLinked() { return linked.load(); }
 bool WifiManager::setEnabled(bool on) {
   if (on == radioEnabled) return true;
   if (!NetworkServices::available()) {
@@ -342,8 +345,8 @@ bool WifiManager::setEnabled(bool on) {
     rebuild();
     return false;
   }
-  radioEnabled = false;
   linked = false;
+  radioEnabled = false;
   attempting = false;
   switching = false;
   scanning = false;
@@ -363,12 +366,12 @@ void WifiManager::move(int32_t steps) {
 }
 bool WifiManager::click() {
   if (page == Page::Home) {
+    if (ui.selected >= 4) return true;
     if (ui.selected == 0) setEnabled(!radioEnabled);
     else if (!radioEnabled) say("WI-FI OFF - TURN ON FIRST");
     else if (ui.selected == 1) { scan(); go(Page::Scan); }
     else if (ui.selected == 2) { go(Page::Saved); if (!database.count) say("NO SAVED NETWORKS"); }
-    else if (ui.selected == 3) { target[0] = 0; startSetup(); }
-    else return true;
+    else { target[0] = 0; startSetup(); }
   } else if (page == Page::Scan && ui.selected < networkCount) {
     const auto &network = networks[ui.selected]; snprintf(target, sizeof(target), "%s", network.ssid);
     const int index = savedIndex(target);

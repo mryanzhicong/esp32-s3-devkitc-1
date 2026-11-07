@@ -110,7 +110,7 @@ void saveLightBrightness(uint8_t value) {
   applyLight(preferences.lightEnabled, preferences.lightColor, preferences.lightBrightness);
 }
 void saveVoicePreference(bool value) {
-  if (value && !NetworkServices::wifi().enabled) return;
+  if (value && !WifiManager::isEnabled()) return;
   if (!persist(Settings::Key::VoiceEnabled, value ? 1 : 0)) return;
   preferences.voiceEnabled = value;
   redraw = true;
@@ -308,7 +308,7 @@ void handleInput(const Encoder::Event &event) {
     if (view == WIFI_MENU) {
       if (WifiManager::back()) view = MENU;
     } else if (view == PAGES && currentPage == AI_PAGE) {
-      VoiceAssistant::start(NetworkServices::wifi().connected);
+      VoiceAssistant::start(NetworkServices::connected());
     } else if (view == STORAGE_DETAIL) {
       view = STORAGE_LIST;
     } else if (view == DEVICE_LOG || view == RESOURCE_TASKS || view == STORAGE_LIST) {
@@ -450,9 +450,8 @@ void AppController::update() {
     }
   }
   const uint32_t now = uptime_ms();
-  const WifiStatus wifi = NetworkServices::wifi();
-  VoiceAssistant::setNetworkConnected(wifi.connected);
-  if (!wifi.enabled && preferences.voiceEnabled) saveVoicePreference(false);
+  VoiceAssistant::setNetworkConnected(NetworkServices::connected());
+  if (!WifiManager::isEnabled() && preferences.voiceEnabled) saveVoicePreference(false);
   if (pendingVoiceOff && !VoiceAssistant::busy() && VoiceAssistant::setEnabled(false)) {
     pendingVoiceOff = false;
     redraw = true;
@@ -511,6 +510,7 @@ void AppController::update() {
                                  : AppSettings::DISPLAY_REFRESH_MS;
   if (redraw || now - lastDrawAt >= refreshMs) {
     const IndoorReading indoor = Sensors::reading();
+    const WifiStatus wifi = NetworkServices::wifi();
     const ClockReading clock = NetworkServices::clock();
     const MicrophoneStatus microphone = Microphone::status();
     logStatus(wifi, clock);

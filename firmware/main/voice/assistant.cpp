@@ -13,14 +13,22 @@ enum class Mode { Unconfigured, Http, WebSocket, Invalid };
 Mode mode = Mode::Unconfigured;
 bool voiceEnabled = true;
 bool networkConnected = false;
-char gatewayUrl[192] = {};
-char deviceToken[257] = {};
 char session[64] = "esp32-voice";
 
+bool validTransportConfig(bool websocket) {
+  const char *url = VoiceGatewayConfig::URL;
+  const char *token = VoiceGatewayConfig::DEVICE_TOKEN;
+  return !strpbrk(url, "\r\n") && !strpbrk(token, "\r\n") &&
+         (!websocket || VoiceWs::configFits(url, token));
+}
+
 bool beginTransport() {
+  const char *url = VoiceGatewayConfig::URL;
+  const char *token = VoiceGatewayConfig::DEVICE_TOKEN;
+  if (!url[0] || !token[0]) return false;
   return mode == Mode::WebSocket
-      ? VoiceWs::begin(gatewayUrl, deviceToken, session, networkConnected)
-      : VoiceHttp::begin(gatewayUrl, deviceToken, session);
+      ? VoiceWs::begin(url, token, session, networkConnected)
+      : VoiceHttp::begin(url, token, session);
 }
 }
 VoiceAssistant::ConfigurationInfo VoiceAssistant::configuration() {
@@ -28,7 +36,8 @@ VoiceAssistant::ConfigurationInfo VoiceAssistant::configuration() {
   const char *selected = !strncmp(VoiceGatewayConfig::URL, "wss://", 6) ? "ws"
       : !strncmp(VoiceGatewayConfig::URL, "https://", 8) ? "http" : "invalid";
   if (!strcmp(selected, "invalid")) return {selected, "invalid"};
-  return {selected, VoiceGatewayConfig::DEVICE_TOKEN[0] ? "complete" : "incomplete"};
+  if (!VoiceGatewayConfig::DEVICE_TOKEN[0]) return {selected, "incomplete"};
+  return {selected, validTransportConfig(!strcmp(selected, "ws")) ? "complete" : "invalid"};
 }
 bool VoiceAssistant::begin(bool enabled) {
   mode = Mode::Unconfigured;
@@ -45,8 +54,11 @@ bool VoiceAssistant::begin(bool enabled) {
     ESP_LOGE(LogTags::Voice, "Invalid gateway protocol; HTTPS or WSS required");
     return false;
   }
-  snprintf(gatewayUrl, sizeof gatewayUrl, "%s", url);
-  snprintf(deviceToken, sizeof deviceToken, "%s", VoiceGatewayConfig::DEVICE_TOKEN);
+  if (!validTransportConfig(mode == Mode::WebSocket)) {
+    mode = Mode::Invalid;
+    ESP_LOGE(LogTags::Voice, "Invalid gateway URL or device token format");
+    return false;
+  }
   uint8_t mac[6] = {};
   if (esp_wifi_get_mac(WIFI_IF_STA, mac) == ESP_OK)
     snprintf(session, sizeof session, "esp32-%02x%02x%02x%02x%02x%02x",
@@ -103,7 +115,7 @@ VoiceStatus VoiceAssistant::status() {
   VoiceStatus value;
   if (mode == Mode::Invalid) {
     value.stage = VoiceStage::Error;
-    snprintf(value.message, sizeof value.message, "HTTPS/WSS REQUIRED");
+    snprintf(value.message, sizeof value.message, "INVALID GATEWAY CONFIG");
   }
   return value;
 }

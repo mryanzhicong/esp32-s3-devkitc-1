@@ -58,6 +58,8 @@ Copy-Item config.h.example config.h
 
 示例域名替换为实际部署域名。已有本机配置时直接编辑，配置变更后重新构建烧录。
 
+WSS 地址最多 255 字节，设备令牌最多 256 字节。HTTPS 和 WSS 的地址与令牌均不能包含换行符。
+
 缺少本机配置时使用 `config.h.example` 中的默认参数，AI 页面显示未配置状态。
 
 ## 时钟与 RTC
