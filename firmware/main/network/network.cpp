@@ -126,6 +126,7 @@ failed:
   return false;
 }
 void NetworkServices::update(uint32_t now) {
+  ClockService::update(now);
   if (!initialized) return;
   updateTraffic(now);
   WifiManager::update(now);

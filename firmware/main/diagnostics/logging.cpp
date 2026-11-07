@@ -75,8 +75,8 @@ void Logging::startupSummary(const StartupStatus &status) {
   ESP_LOGI(LogTags::Boot, "Peripherals: display=%s, input=%s, light=%s, microphone=%s, speaker=%s",
            ready(status.display), ready(status.input), ready(status.light),
            ready(status.microphone), ready(status.speaker));
-  ESP_LOGI(LogTags::Boot, "Services: NVS=%s, network=%s, sensor=awaiting-first-sample",
-           ready(status.nvs), ready(status.network));
+  ESP_LOGI(LogTags::Boot, "Services: NVS=%s, rtc=%s, network=%s, sensor=awaiting-first-sample",
+           ready(status.nvs), ready(status.rtc), ready(status.network));
 #if APP_DIAGNOSTICS_ENABLED
   ESP_LOGI(LogTags::Boot, "Heap: internal_free=%u, internal_largest=%u, PSRAM_free=%u bytes",
            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),

@@ -10,9 +10,9 @@ constexpr int8_t TFT_DATA = 2;
 constexpr int8_t TFT_RESET = 38;
 constexpr int8_t TFT_DC = 47;
 constexpr int8_t TFT_CS = 21;
-// SHT41 温湿度传感器
-constexpr int8_t SHT41_DATA = 17;
-constexpr int8_t SHT41_CLOCK = 18;
+// J6/J7 I²C 总线（SHT41 温湿度 0x44、DS3231 RTC 0x68）
+constexpr int8_t I2C_DATA = 17;
+constexpr int8_t I2C_CLOCK = 18;
 // INMP441 I2S 麦克风（JP3 默认选左声道）
 constexpr int8_t MIC_BCLK = 5;
 constexpr int8_t MIC_WS = 6;

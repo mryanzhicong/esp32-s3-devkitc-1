@@ -20,6 +20,9 @@ struct ClockReading {
   bool ntpSynced = false;
   uint32_t ntpSyncCount = 0;
   char lastNtp[9] = "--:--:--";
+  bool rtcReady = false;
+  bool rtcWriteFailed = false;
+  char lastRtc[9] = "--:--:--";
 };
 // 跨模块只传递数据，不包含网络连接、显示对象或任务句柄。
 struct IpLocation {

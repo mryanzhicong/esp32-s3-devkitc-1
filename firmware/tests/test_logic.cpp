@@ -1,6 +1,38 @@
 #include "app/power.h"
+#include "devices/ds3231.h"
 #include "voice/session.h"
 #include "voice/wav.h"
+
+constexpr bool bcdRoundTrip() {
+  for (uint8_t value = 0; value < 100; ++value) {
+    uint8_t decoded = 0;
+    if (!Ds3231::fromBcd(Ds3231::toBcd(value), decoded) || decoded != value)
+      return false;
+  }
+  uint8_t ignored = 0;
+  return Ds3231::toBcd(9) == 0x09 && Ds3231::toBcd(59) == 0x59 &&
+         !Ds3231::fromBcd(0x0a, ignored) && !Ds3231::fromBcd(0xa0, ignored) &&
+         Ds3231::fromBcd(0x99, ignored) && ignored == 99;
+}
+static_assert(bcdRoundTrip(), "DS3231 BCD conversion stays within 00..99");
+
+constexpr bool rtcDateBoundaries() {
+  return Ds3231::validDateTime(2026, 11, 7, 23, 59, 59) &&
+         Ds3231::validDateTime(2024, 2, 29, 0, 0, 0) &&
+         Ds3231::validDateTime(2000, 2, 29, 12, 0, 0) &&
+         Ds3231::validDateTime(2199, 12, 31, 23, 59, 59) &&
+         !Ds3231::validDateTime(2025, 2, 29, 0, 0, 0) &&
+         !Ds3231::validDateTime(2100, 2, 29, 0, 0, 0) &&
+         !Ds3231::validDateTime(1999, 12, 31, 23, 59, 59) &&
+         !Ds3231::validDateTime(2200, 1, 1, 0, 0, 0) &&
+         !Ds3231::validDateTime(2026, 0, 1, 0, 0, 0) &&
+         !Ds3231::validDateTime(2026, 13, 1, 0, 0, 0) &&
+         !Ds3231::validDateTime(2026, 1, 0, 0, 0, 0) &&
+         !Ds3231::validDateTime(2026, 1, 1, 24, 0, 0) &&
+         !Ds3231::validDateTime(2026, 1, 1, 0, 60, 0) &&
+         !Ds3231::validDateTime(2026, 1, 1, 0, 0, 60);
+}
+static_assert(rtcDateBoundaries(), "DS3231 date fields and leap years are bounded");
 
 // These execute during compilation: a failing boundary prevents the build.
 // No test runner, task, heap allocation or test code enters the firmware image.

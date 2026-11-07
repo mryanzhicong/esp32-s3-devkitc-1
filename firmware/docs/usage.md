@@ -17,6 +17,27 @@
 
 首次构建时，组件管理器会解析 `espressif/esp_websocket_client` 1.8.0。
 
+## 时钟与时间
+
+设备使用 DS3231 RTC 保持时间，模块接 J6/J7 的 I²C 总线，地址 0x68。上电后先读取 RTC 并显示，不需要等待 Wi-Fi；掉电后由模块的纽扣电池备电继续计时。
+
+联网后按 `AppSettings::NTP_SERVER` 校时：首次有效同步直接校正系统时间，之后平滑微调，并把结果回写 RTC。RTC 的 OSF 置位或日期越界时，屏幕保持未校时状态，直到 NTP 成功。
+
+RTC 按本地时间（CST-8）保存。用编程器设置时按本地时间填写；NTP 成功后会自动覆盖。
+
+### 设备页 CLOCK 卡片
+
+`CLOCK / UTC+8` 卡片显示时间基准、RTC 状态和 NTP 校准：
+
+| 字段 | 含义 |
+| --- | --- |
+| TIME BASE | 固定 `ESP32 SYSTEM`，表示走时主体是 ESP32 系统时钟 |
+| RTC 0x68 | DS3231 状态和最后一次回写：`HH:MM:SS`（正常）、`--:--:--`（本次上电未回写）、`NO RTC`（不可用）、`FAIL ...`（回写失败） |
+| LAST NTP | 最后一次 NTP 校准时间；无校准时 `WAITING` 或 `OFFLINE` |
+| NTP SOURCE | NTP 服务器地址 |
+
+标题状态：`RTC SEED` 表示时间已建立但尚未 NTP 校准，起点来自 RTC；`NTP CAL` 表示 NTP 已校准过至少一次；`NOT SET` 表示没有有效时间。
+
 ## Wi-Fi 与手机配网
 
 设置页按 NETWORK、DISPLAY、SOUND、LIGHTS、CONTROL 分组。进入 `01 NETWORK / Wi-Fi` 打开网络管理。
@@ -208,7 +229,7 @@ Flash、分区表和映像信息首次读取后缓存。NVS 在设备资源采�
 
 设备时区为 UTC+8。
 
-NTP 周期由 `sdkconfig` 的 `CONFIG_LWIP_SNTP_UPDATE_DELAY` 设置，当前为 3600000 毫秒。
+NTP 周期由 `sdkconfig` 的 `CONFIG_LWIP_SNTP_UPDATE_DELAY` 设置，当前为 900000 毫秒。连续 30 分钟没有成功校时后，设备每 5 分钟读取一次 RTC；差值达到 1 秒时校正系统时间，NTP 恢复后仍以 NTP 为准。
 
 ## 串口诊断
 

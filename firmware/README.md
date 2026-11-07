@@ -2,7 +2,7 @@
 
 本项目直接使用 ESP-IDF 6.1，不依赖 Arduino Core。
 
-`main/` 中实现了屏幕界面、旋转编码器操作、SHT41 温湿度、INMP441 麦克风、MAX98357A 扬声器、Wi-Fi / NTP、Open-Meteo 天气缓存，以及通过 HTTPS 或 WSS 网关完成的 AI 语音对话。
+`main/` 中实现了屏幕界面、旋转编码器操作、SHT41 温湿度、DS3231 RTC、INMP441 麦克风、MAX98357A 扬声器、Wi-Fi / NTP、Open-Meteo 天气缓存，以及通过 HTTPS 或 WSS 网关完成的 AI 语音对话。
 
 适用开发板为 YD-ESP32-23，板卡版本 2022-V1.3，ESP32-S3-N16R8 配置。GPIO 与 [v1.0 接线表](../hardware/docs/wiring.md) 一致。
 
@@ -60,6 +60,14 @@ Copy-Item config.h.example config.h
 
 缺少本机配置时使用 `config.h.example` 中的默认参数，AI 页面显示未配置状态。
 
+## 时钟与 RTC
+
+DS3231 与 SHT41 共用 J6/J7 的 I²C 总线（地址 0x68 / 0x44，100 kHz，3V3）。上电后先读取 RTC，校验 OSF 和日期范围，有效时设置系统时间，首屏可直接显示；不需要等待 Wi-Fi。
+
+联网后按 15 分钟周期使用 `AppSettings::NTP_SERVER` 校时。首次有效同步步进系统时间并切换 smooth，之后平滑微调；每次同步由主任务回写 RTC，SNTP 回调内不执行 I²C 操作。连续 30 分钟没有 NTP 成功时，每 5 分钟读取 RTC；差值达到 1 秒才校正系统时间，NTP 恢复后仍以 NTP 为准。写入成功后清除 OSF。
+
+RTC 按本地时间（CST-8）保存，用编程器设置时按本地时间填写；NTP 成功后会自动覆盖。RTC 不存在、OSF 置位或日期越界时只记录日志，不阻断启动、SHT41 和 NTP。
+
 ## 源码结构
 
 ```text
@@ -85,7 +93,7 @@ firmware/
     ├── display/                 # 屏幕驱动、画布、主题
     │   ├── pages/               # 各页面绘制
     │   └── fonts/               # 字形数据
-    ├── devices/                 # SHT41、RGB 灯
+    ├── devices/                 # SHT41、DS3231、RGB 灯
     ├── audio/                   # I²S 麦克风、扬声器
     ├── voice/                   # 公共录音与状态、HTTP/WS 协议
     ├── network/                 # Wi-Fi、手机配网、校时、天气

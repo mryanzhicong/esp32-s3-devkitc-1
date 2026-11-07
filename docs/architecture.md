@@ -8,13 +8,15 @@
 
 ## 设备硬件
 
-YD-ESP32-23 开发板（2022-V1.3，ESP32-S3-N16R8）连接 SPI TFT、INMP441 麦克风、MAX98357A 功放、旋转编码器及 I²C 传感器。
+YD-ESP32-23 开发板（2022-V1.3，ESP32-S3-N16R8）连接 SPI TFT、INMP441 麦克风、MAX98357A 功放、旋转编码器及 I²C 总线。I²C 总线上接 SHT41 温湿度和 DS3231 RTC。
 
 外部 5V 或 USB 5V 供电，JP1 连接开发板与系统 5V 网络；针序和电源路径见 [接线与电源](../hardware/docs/wiring.md)。
 
 ## 固件
 
 [ESP-IDF 6.1 工程](../firmware/README.md) 由 `app_main()` 完成初始化，独立于界面刷新调度传感器、网络维护和语音状态。
+
+上电先从 DS3231 读取时间，再初始化界面；联网后按 NTP 规则校时并回写 RTC；长时间无 NTP 时用 RTC 兜底校正系统时间。RTC 无效时不采用，等待 NTP 成功。
 
 | 任务 | 职责 |
 | --- | --- |

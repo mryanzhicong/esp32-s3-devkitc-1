@@ -22,6 +22,7 @@ inline constexpr char Ws[] = "voice.ws";
 namespace Logging {
 struct StartupStatus {
   bool nvs = false;
+  bool rtc = false;
   bool display = false;
   bool input = false;
   bool light = false;

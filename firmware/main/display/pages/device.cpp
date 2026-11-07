@@ -19,7 +19,7 @@ constexpr int kWifiHeight = cardHeight(3);
 constexpr int kStorageHeight = 212;
 constexpr int kStorageFrameHeight = kResourceFrameHeight;
 constexpr int kWifiTop = kStorageTop + kStorageHeight + kCardGap;
-constexpr int kClockHeight = cardHeight(2);
+constexpr int kClockHeight = cardHeight(4);
 constexpr int kSensorHeight = cardHeight(3);
 constexpr int kMicHeight = cardHeight(5);
 constexpr int kClockTop = kWifiTop + kWifiHeight + kCardGap;
@@ -364,14 +364,23 @@ void draw(GFXcanvas16 &canvas, const IndoorReading &indoor,
           wifiValue, text, muted);
 
   const int clockTop = kClockTop - shift;
+  const char *clockState = !clock.valid ? "NOT SET"
+      : clock.ntpSynced ? "NTP CAL" : "RTC SEED";
   cardHeading(canvas, clockTop, kClockHeight, "CLOCK / UTC+8",
-              clock.valid ? "RUNNING" : "NOT SET",
-              clock.valid ? good : warning,
+              clockState, clock.valid ? good : warning,
               selecting && selection == 3, card, border, muted, accent);
-  cardRow(canvas, clockTop, 0, "LAST NTP",
+  cardRow(canvas, clockTop, 0, "TIME BASE", "ESP32 SYSTEM", text, muted);
+  char rtcValue[24];
+  if (!clock.rtcReady) snprintf(rtcValue, sizeof(rtcValue), "NO RTC");
+  else if (clock.rtcWriteFailed) snprintf(rtcValue, sizeof(rtcValue), "FAIL %s", clock.lastRtc);
+  else snprintf(rtcValue, sizeof(rtcValue), "%s", clock.lastRtc);
+  cardRow(canvas, clockTop, 1, "RTC 0x68", rtcValue,
+          (clock.rtcReady && !clock.rtcWriteFailed) ? text : warning,
+          muted);
+  cardRow(canvas, clockTop, 2, "LAST NTP",
           clock.ntpSynced ? clock.lastNtp : wifi.connected ? "WAITING" : "OFFLINE",
           clock.ntpSynced ? text : warning, muted);
-  cardRow(canvas, clockTop, 1, "NTP SOURCE", AppSettings::NTP_SERVER, text, muted);
+  cardRow(canvas, clockTop, 3, "NTP SOURCE", AppSettings::NTP_SERVER, text, muted);
 
   const int sensorTop = kSensorTop - shift;
   cardHeading(canvas, sensorTop, kSensorHeight, "SHT41 SENSOR",

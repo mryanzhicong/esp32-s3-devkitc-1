@@ -8,6 +8,7 @@ idf_component_register(
          "display/pages/device.cpp" "display/pages/resources.cpp"
          "display/pages/logs.cpp" "display/pages/settings.cpp"
          "devices/sht41.cpp" "devices/rgb_light.cpp"
+         "devices/i2c_bus.cpp" "devices/ds3231.cpp"
          "network/network.cpp" "network/wifi.cpp" "network/provisioning.cpp"
          "network/clock.cpp" "network/weather.cpp"
          "audio/microphone.cpp" "audio/speaker.cpp"
