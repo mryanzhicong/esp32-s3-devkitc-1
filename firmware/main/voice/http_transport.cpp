@@ -23,6 +23,7 @@ constexpr size_t kWavHeaderBytes = Wav::HEADER_BYTES;
 constexpr size_t kReadBlock = 1024;
 constexpr uint32_t kDoneHoldMs = VoiceFormat::DONE_HOLD_MS;
 TaskHandle_t worker = nullptr;
+bool captureEnabled = false;
 portMUX_TYPE stateLock = portMUX_INITIALIZER_UNLOCKED;
 VoiceSession conversation;
 const char *gatewayUrl = nullptr;
@@ -48,7 +49,7 @@ void setState(VoiceStage stage, const char *message, uint16_t httpStatus = 0) {
 }
 void capture(const int16_t *samples, size_t frames, void *) {
   portENTER_CRITICAL(&stateLock);
-  conversation.capture(samples, frames);
+  if (captureEnabled) conversation.capture(samples, frames);
   portEXIT_CRITICAL(&stateLock);
 }
 
@@ -175,6 +176,9 @@ bool VoiceHttp::begin(const char *url, const char *token, const char *session) {
     setState(VoiceStage::Error, "NO RECORD MEMORY");
     return false;
   }
+  portENTER_CRITICAL(&stateLock);
+  captureEnabled = true;
+  portEXIT_CRITICAL(&stateLock);
   Microphone::setPcmSink(capture, nullptr);
   setState(VoiceStage::Ready, "HOLD TO TALK");
   return true;
@@ -205,6 +209,7 @@ void VoiceHttp::start(bool wifiConnected) {
   if (idle) ESP_LOGI(LogTags::Http, "Recording");
 }
 void VoiceHttp::finish() {
+  if (!worker) return;
   portENTER_CRITICAL(&stateLock);
   const bool active = conversation.status.stage == VoiceStage::Recording;
   const size_t frames = conversation.recording.frames();
@@ -221,7 +226,24 @@ void VoiceHttp::finish() {
     xTaskNotifyGive(worker);
   }
 }
+void VoiceHttp::end() {
+  portENTER_CRITICAL(&stateLock);
+  captureEnabled = false;
+  conversation.status.workerActive = false;
+  portEXIT_CRITICAL(&stateLock);
+  Microphone::setPcmSink(nullptr, nullptr);
+  if (worker) {
+    vTaskDelete(worker);
+    worker = nullptr;
+  }
+  if (conversation.recording.data()) {
+    heap_caps_free(conversation.recording.data());
+    conversation.recording.attach(nullptr);
+  }
+  setState(VoiceStage::Disabled, "AI VOICE OFF");
+}
 void VoiceHttp::update(uint32_t now) {
+  if (!worker) return;
   const VoiceStatus voice = status();
   if (voice.stage == VoiceStage::Recording && now - voice.stageStartedMs >= VoiceFormat::MAX_RECORD_MS)
     finish();

@@ -4,6 +4,7 @@
 // 联网状态、时间和天气统一通过值快照传给界面，不暴露网络对象。
 struct WifiStatus {
   bool connected = false;
+  bool enabled = true;
   uint8_t signalBars = 0;
   int16_t rssi = 0;
   bool speedAvailable = false;

@@ -43,7 +43,9 @@ extern "C" void app_main() {
   if (!startup.network) ESP_LOGE(LogTags::Boot, "Network initialization failed");
   if (!startup.speaker) ESP_LOGE(LogTags::Speaker, "Initialization failed");
   if (!startup.microphone) ESP_LOGE(LogTags::Microphone, "Initialization failed");
-  startup.voice = VoiceAssistant::begin();
+  VoiceAssistant::setNetworkConnected(NetworkServices::wifi().connected);
+  startup.voice = VoiceAssistant::begin(
+      AppController::voiceEnabled() && NetworkServices::wifi().enabled);
   Logging::startupSummary(startup);
   for (;;) {
     {

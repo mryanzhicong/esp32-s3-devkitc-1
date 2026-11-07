@@ -24,6 +24,8 @@ portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 VoiceSession conversation;
 TaskHandle_t worker = nullptr;
 TaskHandle_t acknowledger = nullptr;
+bool captureEnabled = false;
+bool networkConnected = false;
 EventGroupHandle_t events = nullptr;
 esp_websocket_client_handle_t client = nullptr;
 uint8_t *receiveBuffer = nullptr;
@@ -92,7 +94,7 @@ bool failed() {
 }
 void capture(const int16_t *samples, size_t frames, void *) {
   portENTER_CRITICAL(&lock);
-  conversation.capture(samples, frames);
+  if (captureEnabled) conversation.capture(samples, frames);
   portEXIT_CRITICAL(&lock);
 }
 
@@ -410,7 +412,8 @@ void task(void *) {
 }
 }
 
-bool VoiceWs::begin(const char *url, const char *token, const char *session) {
+bool VoiceWs::begin(const char *url, const char *token, const char *session, bool connected) {
+  networkConnected = connected;
   if (worker) return true;
   if (strlen(url) >= sizeof(uri) || strlen(token) > 256 || strpbrk(token, "\r\n")) {
     state(VoiceStage::Error, "WS CONFIG INVALID"); return false;
@@ -431,12 +434,17 @@ bool VoiceWs::begin(const char *url, const char *token, const char *session) {
     config.enable_close_reconnect = true;
     client = esp_websocket_client_init(&config);
   }
-  if (!client || esp_websocket_register_events(client, WEBSOCKET_EVENT_ANY, event, nullptr) != ESP_OK ||
-      esp_websocket_client_start(client) != ESP_OK) goto failed;
+  if (!client || esp_websocket_register_events(client, WEBSOCKET_EVENT_ANY, event, nullptr) != ESP_OK)
+    goto failed;
+  if (networkConnected && esp_websocket_client_start(client) != ESP_OK) goto failed;
   if (xTaskCreate(acknowledgeTask, "ai-ws-ack", TaskConfig::ACK_STACK, nullptr, TaskConfig::VOICE_PRIORITY, &acknowledger) != pdPASS) goto failed;
   if (xTaskCreate(task, "ai-ws", TaskConfig::WS_STACK, nullptr, TaskConfig::VOICE_PRIORITY, &worker) != pdPASS) goto failed;
+  portENTER_CRITICAL(&lock);
+  captureEnabled = true;
+  portEXIT_CRITICAL(&lock);
   Microphone::setPcmSink(capture, nullptr);
-  state(VoiceStage::Ready, "HOLD TO TALK");
+  state(networkConnected ? VoiceStage::Ready : VoiceStage::Error,
+        networkConnected ? "HOLD TO TALK" : "WIFI OFFLINE");
   return true;
 failed:
   if (acknowledger) { vTaskDelete(acknowledger); acknowledger = nullptr; }
@@ -447,9 +455,23 @@ failed:
   heap_caps_free(jsonBuffer); jsonBuffer = nullptr;
   state(VoiceStage::Error, "WS INITIALIZATION FAILED"); return false;
 }
+void VoiceWs::setNetworkConnected(bool connected) {
+  if (connected == networkConnected) return;
+  networkConnected = connected;
+  if (!client || !worker) return;
+  if (connected) {
+    if (esp_websocket_client_start(client) == ESP_OK)
+      state(VoiceStage::Ready, "HOLD TO TALK");
+    else
+      state(VoiceStage::Error, "WS START FAILED");
+  } else {
+    esp_websocket_client_stop(client);
+    state(VoiceStage::Error, "WIFI OFFLINE");
+  }
+}
 void VoiceWs::start(bool wifiConnected) {
   if (!worker || busy()) return;
-  if (!wifiConnected) { state(VoiceStage::Error, "WIFI OFFLINE"); return; }
+  if (!networkConnected || !wifiConnected) { state(VoiceStage::Error, "WIFI OFFLINE"); return; }
   if (!Microphone::status().ready) { state(VoiceStage::Error, "MIC NOT READY"); return; }
   portENTER_CRITICAL(&lock);
   receivedBytes = consumedBytes = 0;
@@ -463,6 +485,7 @@ void VoiceWs::start(bool wifiConnected) {
   xTaskNotifyGive(worker);
 }
 void VoiceWs::finish() {
+  if (!worker) return;
   portENTER_CRITICAL(&lock);
   const bool active = conversation.status.stage == VoiceStage::Recording;
   if (active) { inputFinished = true; conversation.transition(VoiceStage::Uploading, uptime_ms(), "THINKING"); }
@@ -470,7 +493,32 @@ void VoiceWs::finish() {
   portEXIT_CRITICAL(&lock);
   if (shortRecording) fail("TOO SHORT");
 }
+void VoiceWs::end() {
+  portENTER_CRITICAL(&lock);
+  captureEnabled = false;
+  conversation.status.workerActive = false;
+  portEXIT_CRITICAL(&lock);
+  Microphone::setPcmSink(nullptr, nullptr);
+  if (client) {
+    esp_websocket_client_stop(client);
+    esp_websocket_client_destroy(client);
+    client = nullptr;
+  }
+  if (acknowledger) { vTaskDelete(acknowledger); acknowledger = nullptr; }
+  if (worker) { vTaskDelete(worker); worker = nullptr; }
+  if (events) { vEventGroupDelete(events); events = nullptr; }
+  if (conversation.recording.data()) {
+    heap_caps_free(conversation.recording.data());
+    conversation.recording.attach(nullptr);
+  }
+  heap_caps_free(receiveBuffer);
+  receiveBuffer = nullptr;
+  heap_caps_free(jsonBuffer);
+  jsonBuffer = nullptr;
+  state(VoiceStage::Disabled, "AI VOICE OFF");
+}
 void VoiceWs::update(uint32_t now) {
+  if (!worker) return;
 #if APP_DIAGNOSTICS_ENABLED
   reportDiagnostics();
 #endif

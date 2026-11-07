@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 enum class VoiceStage : uint8_t {
-  Unconfigured, Ready, Recording, Uploading, Playing, Done, Error
+  Unconfigured, Disabled, Ready, Recording, Uploading, Playing, Done, Error
 };
 
 struct VoiceStatus {
@@ -23,7 +23,10 @@ struct ConfigurationInfo {
 };
 // Returns fixed diagnostic labels only, never the endpoint or token.
 ConfigurationInfo configuration();
-bool begin();
+bool begin(bool enabled);
+bool setEnabled(bool enabled);
+bool enabled();
+void setNetworkConnected(bool connected);
 void start(bool wifiConnected);
 void finish();
 void update(uint32_t now);

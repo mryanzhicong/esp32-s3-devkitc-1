@@ -44,6 +44,22 @@ RTC 按本地时间（CST-8）保存。用编程器设置时按本地时间填�
 
 旋转选择项目，点击打开，长按返回。
 
+### Wi-Fi 总开关
+
+Wi-Fi 菜单第一行是总开关，默认 ON，状态保存在 NVS 的 `wifi-manager/enabled`。
+
+关闭后同时停止 STA 和临时配网热点，保留已保存网络；扫描、手机配网、AI 对话、天气和 NTP 不可用，本地时钟与 RTC 继续。AI 语音开关会联动关闭。重新打开后自动连接已保存网络，NTP、天气恢复，AI 需要手动重新打开。
+
+### AI 语音开关
+
+设置页 `01 NETWORK` 的 `AI Voice` 行与 Wi-Fi 平级，默认 ON，状态保存在 NVS 的 `climate-ui/voice-on`。
+
+打开时初始化 HTTP/WS 传输、AI 任务和录音缓存；关闭时在本轮结束后停止 WebSocket 客户端、删除 AI 任务并释放录音/WS 缓存，AI 页面显示 `AI VOICE OFF`。
+
+Wi-Fi 已打开但未连接时，AI 保持 ON，WebSocket 客户端暂停，AI 页面显示 `WIFI OFFLINE`；Wi-Fi 连上后自动恢复，不持续重连。Wi-Fi 已连接但网关不可达时仍会重连，关闭 AI 后停止。
+
+Wi-Fi 关闭时 AI 强制关闭并保存为 OFF；Wi-Fi 恢复后需要手动重新打开。AI 正在对话时关闭，设置页显示 `STOPPING`，本轮结束后停止。
+
 ### 扫描网络
 
 `Scan networks` 异步扫描附近最多 16 条广播网络，显示信号强度。同名网络合并显示。

@@ -6,5 +6,6 @@ struct InitializationStatus {
   bool light = false;
 };
 InitializationStatus begin();
+bool voiceEnabled();
 void update();
 }

@@ -30,8 +30,8 @@ constexpr uint8_t HOME_PAGE = 0;
 constexpr uint8_t AI_PAGE = 1;
 constexpr uint8_t DEVICE_PAGE = 4;
 constexpr uint8_t SETTINGS_PAGE = 5;
-constexpr uint8_t MENU_COUNT = 12;
-constexpr uint16_t MENU_SCROLL_MAX = 293;
+constexpr uint8_t MENU_COUNT = 13;
+constexpr uint16_t MENU_SCROLL_MAX = 328;
 constexpr uint8_t MENU_SCROLL_STEP = 12;
 const char *const PAGE_NAMES[PAGE_COUNT] = {
     "home", "ai", "indoor", "weather", "status", "settings"};
@@ -52,6 +52,7 @@ uint8_t pendingLightBrightness = 13;
 bool flashlightEnabled = false;
 uint8_t menuSelection = 0;
 uint16_t menuScrollOffset = 0;
+bool pendingVoiceOff = false;
 uint8_t deviceSelection = 0;
 uint16_t deviceScrollOffset = 0;
 uint8_t logOffset = 0;
@@ -107,6 +108,21 @@ void saveLightColor(uint8_t value) {
 void saveLightBrightness(uint8_t value) {
   if (persist(Settings::Key::LightBrightness, value)) preferences.lightBrightness = value;
   applyLight(preferences.lightEnabled, preferences.lightColor, preferences.lightBrightness);
+}
+void saveVoicePreference(bool value) {
+  if (value && !NetworkServices::wifi().enabled) return;
+  if (!persist(Settings::Key::VoiceEnabled, value ? 1 : 0)) return;
+  preferences.voiceEnabled = value;
+  redraw = true;
+  if (value) {
+    pendingVoiceOff = false;
+    if (!VoiceAssistant::setEnabled(true)) {
+      persist(Settings::Key::VoiceEnabled, 0);
+      preferences.voiceEnabled = false;
+    }
+  } else {
+    pendingVoiceOff = !VoiceAssistant::setEnabled(false);
+  }
 }
 
 void moveMenu(int32_t steps) {
@@ -237,30 +253,32 @@ void handleInput(const Encoder::Event &event) {
       if (menuSelection == 0) {
         WifiManager::open(); view = WIFI_MENU;
       } else if (menuSelection == 1) {
+        saveVoicePreference(!preferences.voiceEnabled);
+      } else if (menuSelection == 2) {
         pendingStyle = preferences.indoorStyle;
         view = EDIT_STYLE;
-      } else if (menuSelection == 2) {
+      } else if (menuSelection == 3) {
         pendingTheme = preferences.theme;
         view = EDIT_THEME;
-      } else if (menuSelection == 3) {
+      } else if (menuSelection == 4) {
         pendingScreenTimeout = preferences.screenTimeout;
         view = EDIT_SCREEN_TIMEOUT;
-      } else if (menuSelection == 4) {
-        saveScreenRotation(!preferences.screenRotated);
       } else if (menuSelection == 5) {
+        saveScreenRotation(!preferences.screenRotated);
+      } else if (menuSelection == 6) {
         pendingVolume = preferences.volume;
         view = EDIT_VOLUME;
-      } else if (menuSelection == 6) {
-        saveSoundEnabled(!preferences.soundEnabled);
       } else if (menuSelection == 7) {
-        saveLightEnabled(!preferences.lightEnabled);
+        saveSoundEnabled(!preferences.soundEnabled);
       } else if (menuSelection == 8) {
+        saveLightEnabled(!preferences.lightEnabled);
+      } else if (menuSelection == 9) {
         pendingLightColor = preferences.lightColor;
         view = EDIT_LIGHT_COLOR;
-      } else if (menuSelection == 9) {
+      } else if (menuSelection == 10) {
         pendingLightBrightness = preferences.lightBrightness;
         view = EDIT_LIGHT_BRIGHTNESS;
-      } else if (menuSelection == 10) {
+      } else if (menuSelection == 11) {
         saveReverseKnob(!preferences.reverseKnob);
       } else {
         view = PAGES;
@@ -373,6 +391,8 @@ DisplayUI::View renderView() {
   result.logOffset = logOffset;
   result.soundEnabled = preferences.soundEnabled;
   result.soundVolume = view == EDIT_VOLUME ? pendingVolume : preferences.volume;
+  result.voiceEnabled = preferences.voiceEnabled;
+  result.voiceStopping = pendingVoiceOff;
   result.reverseKnob = preferences.reverseKnob;
   result.rotated180 = preferences.screenRotated;
   result.screenTimeout = view == EDIT_SCREEN_TIMEOUT ? pendingScreenTimeout : preferences.screenTimeout;
@@ -384,6 +404,8 @@ DisplayUI::View renderView() {
 }
 
 // The controller owns UI state, previews and confirmed user settings.
+bool AppController::voiceEnabled() { return preferences.voiceEnabled; }
+
 AppController::InitializationStatus AppController::begin() {
   InitializationStatus initialized;
   preferences = Settings::load();
@@ -428,6 +450,13 @@ void AppController::update() {
     }
   }
   const uint32_t now = uptime_ms();
+  const WifiStatus wifi = NetworkServices::wifi();
+  VoiceAssistant::setNetworkConnected(wifi.connected);
+  if (!wifi.enabled && preferences.voiceEnabled) saveVoicePreference(false);
+  if (pendingVoiceOff && !VoiceAssistant::busy() && VoiceAssistant::setEnabled(false)) {
+    pendingVoiceOff = false;
+    redraw = true;
+  }
   static VoiceStage previousVoiceStage = VoiceStage::Unconfigured;
   const VoiceStatus voice = VoiceAssistant::status();
   if (voice.stage != previousVoiceStage) {
@@ -482,7 +511,6 @@ void AppController::update() {
                                  : AppSettings::DISPLAY_REFRESH_MS;
   if (redraw || now - lastDrawAt >= refreshMs) {
     const IndoorReading indoor = Sensors::reading();
-    const WifiStatus wifi = NetworkServices::wifi();
     const ClockReading clock = NetworkServices::clock();
     const MicrophoneStatus microphone = Microphone::status();
     logStatus(wifi, clock);

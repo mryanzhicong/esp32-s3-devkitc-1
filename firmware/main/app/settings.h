@@ -22,11 +22,12 @@ struct Values {
   bool reverseKnob = false;
   bool lightEnabled = false;
   bool screenRotated = false;
+  bool voiceEnabled = true;
 };
 
 enum class Key : uint8_t {
   Style, Theme, Volume, ScreenTimeout, LightColor, LightBrightness,
-  SoundEnabled, ReverseKnob, LightEnabled, ScreenRotated
+  SoundEnabled, ReverseKnob, LightEnabled, ScreenRotated, VoiceEnabled
 };
 
 Values load();

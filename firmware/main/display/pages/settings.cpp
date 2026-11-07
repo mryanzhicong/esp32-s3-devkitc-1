@@ -4,15 +4,16 @@ namespace SettingsMenu {
 using namespace UiTheme;
 
 int rowTop(uint8_t index) {
-  constexpr int tops[] = {70, 128, 163, 198, 233, 291, 326,
-                          384, 419, 454, 512, 547};
-  return index < 12 ? tops[index] : tops[0];
+  constexpr int tops[] = {70, 105, 163, 198, 233, 268, 326, 361,
+                          419, 454, 489, 547, 582};
+  return index < 13 ? tops[index] : tops[0];
 }
 
 void draw(GFXcanvas16 &canvas, uint8_t indoorStyle, uint8_t theme,
           const WifiStatus &wifi, uint8_t selection, uint16_t scrollOffset,
           bool soundEnabled,
           uint8_t soundVolume,
+          bool voiceEnabled, bool voiceStopping,
           bool reverseKnob, bool rotated180, uint8_t screenTimeout,
           bool lightEnabled, uint8_t lightColor, uint8_t lightBrightness,
           bool selecting, bool editing) {
@@ -24,7 +25,7 @@ void draw(GFXcanvas16 &canvas, uint8_t indoorStyle, uint8_t theme,
   const uint16_t editAccent = rgb(155, 247, 231);
   const uint16_t darkInk = rgb(9, 37, 45);
   const char *const themes[] = {"DARK", "LIGHT", "AMBER"};
-  const char *const labels[] = {"Wi-Fi", "Layout", "Theme", "Screen off", "Rotation",
+  const char *const labels[] = {"Wi-Fi", "AI Voice", "Layout", "Theme", "Screen off", "Rotation",
                                 "Volume", "Mute",
                                 "Light", "Color", "Brightness",
                                 "Knob dir", "Back"};
@@ -32,7 +33,7 @@ void draw(GFXcanvas16 &canvas, uint8_t indoorStyle, uint8_t theme,
   canvas.setTextWrap(false);
   const char *const groups[] = {"01  NETWORK", "02  DISPLAY", "03  SOUND",
                                 "04  LIGHTS", "05  CONTROL"};
-  const int groupY[] = {57, 115, 278, 371, 499};
+  const int groupY[] = {57, 150, 313, 406, 534};
   canvas.setTextSize(1);
   canvas.setTextColor(rgb(85, 173, 186));
   for (int i = 0; i < 5; ++i) {
@@ -41,7 +42,7 @@ void draw(GFXcanvas16 &canvas, uint8_t indoorStyle, uint8_t theme,
     canvas.setCursor(11, y);
     canvas.print(groups[i]);
   }
-  for (uint8_t i = 0; i < 12; ++i) {
+  for (uint8_t i = 0; i < 13; ++i) {
     const int top = rowTop(i) - scrollOffset;
     if (top >= 297 || top + 30 <= 49) continue;
     const bool selected = selecting && i == selection;
@@ -54,7 +55,8 @@ void draw(GFXcanvas16 &canvas, uint8_t indoorStyle, uint8_t theme,
     canvas.print(labels[i]);
     char value[16] = {};
     if (i == 0) {
-      if (!wifi.connected) snprintf(value, sizeof(value), "OFFLINE");
+      if (!wifi.enabled) snprintf(value, sizeof(value), "OFF");
+      else if (!wifi.connected) snprintf(value, sizeof(value), "OFFLINE");
       else if (!wifi.ssid[0]) snprintf(value, sizeof(value), "--");
       else {
         const auto *name = reinterpret_cast<const unsigned char *>(wifi.ssid);
@@ -69,19 +71,24 @@ void draw(GFXcanvas16 &canvas, uint8_t indoorStyle, uint8_t theme,
         else value[length] = 0;
       }
     }
-    else if (i == 1) snprintf(value, sizeof(value), "%02u",
+    else if (i == 1) {
+      if (!wifi.enabled) snprintf(value, sizeof(value), "NO WIFI");
+      else if (voiceStopping) snprintf(value, sizeof(value), "STOPPING");
+      else snprintf(value, sizeof(value), "%s", voiceEnabled ? "ON" : "OFF");
+    }
+    else if (i == 2) snprintf(value, sizeof(value), "%02u",
                          static_cast<unsigned>(indoorStyle + 1));
-    else if (i == 2) snprintf(value, sizeof(value), "%s", themes[theme]);
-    else if (i == 3) snprintf(value, sizeof(value), "%s", Settings::SCREEN_TIMEOUT_NAMES[screenTimeout]);
-    else if (i == 4) snprintf(value, sizeof(value), "%s", rotated180 ? "180" : "0");
-    else if (i == 5) snprintf(value, sizeof(value), "%u%%",
+    else if (i == 3) snprintf(value, sizeof(value), "%s", themes[theme]);
+    else if (i == 4) snprintf(value, sizeof(value), "%s", Settings::SCREEN_TIMEOUT_NAMES[screenTimeout]);
+    else if (i == 5) snprintf(value, sizeof(value), "%s", rotated180 ? "180" : "0");
+    else if (i == 6) snprintf(value, sizeof(value), "%u%%",
                               static_cast<unsigned>(soundVolume));
-    else if (i == 6) snprintf(value, sizeof(value), "%s", soundEnabled ? "OFF" : "ON");
-    else if (i == 7) snprintf(value, sizeof(value), "%s", lightEnabled ? "ON" : "OFF");
-    else if (i == 8) snprintf(value, sizeof(value), "%s", RgbLight::colorName(lightColor));
-    else if (i == 9) snprintf(value, sizeof(value), "%u%%",
-                              static_cast<unsigned>(lightBrightness));
-    else if (i == 10) snprintf(value, sizeof(value), "%s", reverseKnob ? "REV" : "NORM");
+    else if (i == 7) snprintf(value, sizeof(value), "%s", soundEnabled ? "OFF" : "ON");
+    else if (i == 8) snprintf(value, sizeof(value), "%s", lightEnabled ? "ON" : "OFF");
+    else if (i == 9) snprintf(value, sizeof(value), "%s", RgbLight::colorName(lightColor));
+    else if (i == 10) snprintf(value, sizeof(value), "%u%%",
+                               static_cast<unsigned>(lightBrightness));
+    else if (i == 11) snprintf(value, sizeof(value), "%s", reverseKnob ? "REV" : "NORM");
     else snprintf(value, sizeof(value), ">");
     if (value[0]) {
       canvas.setTextColor(selected ? darkInk : rgb(176, 243, 235));
@@ -104,10 +111,10 @@ void draw(GFXcanvas16 &canvas, uint8_t indoorStyle, uint8_t theme,
   canvas.setCursor(185, 15);
   char counter[9];
   if (selecting)
-    snprintf(counter, sizeof(counter), "%02u / 12",
+    snprintf(counter, sizeof(counter), "%02u / 13",
              static_cast<unsigned>(selection + 1));
   else
-    snprintf(counter, sizeof(counter), "-- / 12");
+    snprintf(counter, sizeof(counter), "-- / 13");
   canvas.print(counter);
   canvas.drawFastHLine(9, 48, 222, rgb(40, 81, 91));
   canvas.fillRect(0, 297, 240, 23, background);

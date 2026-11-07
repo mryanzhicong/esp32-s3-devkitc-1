@@ -69,7 +69,8 @@ void DisplayUI::draw(const Frame &frame, const View &view) {
   const auto &[now, indoor, wifi, clock, weather, microphone, voice, resources] = frame;
   const auto &[page, indoorStyle, theme, deviceScrollOffset, deviceScrolling,
                menuSelection, menuScrollOffset, deviceSelection, logOffset,
-               soundEnabled, soundVolume, reverseKnob, rotated180, screenTimeout,
+               soundEnabled, soundVolume, voiceEnabled, voiceStopping,
+               reverseKnob, rotated180, screenTimeout,
                lightEnabled, lightColor, lightBrightness] = view;
   if (!DisplayDriver::ready()) return;
   Performance::Scope measured(Performance::Work::Draw);
@@ -118,7 +119,8 @@ void DisplayUI::draw(const Frame &frame, const View &view) {
     SettingsMenu::draw(canvas, indoorStyle, theme, wifi, menuSelection,
                        menuScrollOffset,
                        soundEnabled,
-                       soundVolume, reverseKnob, rotated180, screenTimeout,
+                       soundVolume, voiceEnabled, voiceStopping,
+                       reverseKnob, rotated180, screenTimeout,
                        lightEnabled, lightColor, lightBrightness,
                        isMenu(page), isEditing(page));
   else if (indoorStyle == 0) InstrumentDashboard::draw(canvas, indoor);

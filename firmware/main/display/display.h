@@ -31,6 +31,7 @@ struct View {
   uint8_t deviceSelection = 0, logOffset = 0;
   bool soundEnabled = true;
   uint8_t soundVolume = 12;
+  bool voiceEnabled = true, voiceStopping = false;
   bool reverseKnob = false, rotated180 = false;
   uint8_t screenTimeout = 6;
   bool lightEnabled = false;

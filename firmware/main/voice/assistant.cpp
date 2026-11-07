@@ -11,6 +11,17 @@
 namespace {
 enum class Mode { Unconfigured, Http, WebSocket, Invalid };
 Mode mode = Mode::Unconfigured;
+bool voiceEnabled = true;
+bool networkConnected = false;
+char gatewayUrl[192] = {};
+char deviceToken[257] = {};
+char session[64] = "esp32-voice";
+
+bool beginTransport() {
+  return mode == Mode::WebSocket
+      ? VoiceWs::begin(gatewayUrl, deviceToken, session, networkConnected)
+      : VoiceHttp::begin(gatewayUrl, deviceToken, session);
+}
 }
 VoiceAssistant::ConfigurationInfo VoiceAssistant::configuration() {
   if (!VoiceGatewayConfig::URL[0]) return {"unset", "incomplete"};
@@ -19,7 +30,9 @@ VoiceAssistant::ConfigurationInfo VoiceAssistant::configuration() {
   if (!strcmp(selected, "invalid")) return {selected, "invalid"};
   return {selected, VoiceGatewayConfig::DEVICE_TOKEN[0] ? "complete" : "incomplete"};
 }
-bool VoiceAssistant::begin() {
+bool VoiceAssistant::begin(bool enabled) {
+  mode = Mode::Unconfigured;
+  voiceEnabled = enabled;
   if (!VoiceGatewayConfig::URL[0] || !VoiceGatewayConfig::DEVICE_TOKEN[0]) {
     ESP_LOGW(LogTags::Voice, "Gateway configuration incomplete; voice disabled");
     return false;
@@ -32,38 +45,70 @@ bool VoiceAssistant::begin() {
     ESP_LOGE(LogTags::Voice, "Invalid gateway protocol; HTTPS or WSS required");
     return false;
   }
-  char session[64] = "esp32-voice";
+  snprintf(gatewayUrl, sizeof gatewayUrl, "%s", url);
+  snprintf(deviceToken, sizeof deviceToken, "%s", VoiceGatewayConfig::DEVICE_TOKEN);
   uint8_t mac[6] = {};
   if (esp_wifi_get_mac(WIFI_IF_STA, mac) == ESP_OK)
-    snprintf(session, sizeof(session), "esp32-%02x%02x%02x%02x%02x%02x",
+    snprintf(session, sizeof session, "esp32-%02x%02x%02x%02x%02x%02x",
              mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-  return mode == Mode::WebSocket
-      ? VoiceWs::begin(url, VoiceGatewayConfig::DEVICE_TOKEN, session)
-      : VoiceHttp::begin(url, VoiceGatewayConfig::DEVICE_TOKEN, session);
+  else
+    snprintf(session, sizeof session, "esp32-voice");
+  if (!enabled) return true;
+  return beginTransport();
+}
+bool VoiceAssistant::setEnabled(bool enabled) {
+  if (enabled == voiceEnabled) return true;
+  if (!enabled) {
+    if (busy()) return false;
+    if (mode == Mode::WebSocket) VoiceWs::end();
+    else if (mode == Mode::Http) VoiceHttp::end();
+    voiceEnabled = false;
+    return true;
+  }
+  if (mode == Mode::Unconfigured || mode == Mode::Invalid) return false;
+  if (!beginTransport()) return false;
+  voiceEnabled = true;
+  return true;
+}
+bool VoiceAssistant::enabled() { return voiceEnabled; }
+void VoiceAssistant::setNetworkConnected(bool connected) {
+  networkConnected = connected;
+  if (voiceEnabled && mode == Mode::WebSocket)
+    VoiceWs::setNetworkConnected(connected);
 }
 void VoiceAssistant::start(bool connected) {
+  if (!voiceEnabled) return;
   if (mode == Mode::WebSocket) VoiceWs::start(connected);
   else if (mode == Mode::Http) VoiceHttp::start(connected);
 }
 void VoiceAssistant::finish() {
+  if (!voiceEnabled) return;
   if (mode == Mode::WebSocket) VoiceWs::finish();
   else if (mode == Mode::Http) VoiceHttp::finish();
 }
 void VoiceAssistant::update(uint32_t now) {
+  if (!voiceEnabled) return;
   if (mode == Mode::WebSocket) VoiceWs::update(now);
   else if (mode == Mode::Http) VoiceHttp::update(now);
 }
 VoiceStatus VoiceAssistant::status() {
+  if (!voiceEnabled) {
+    VoiceStatus value;
+    value.stage = VoiceStage::Disabled;
+    snprintf(value.message, sizeof value.message, "AI VOICE OFF");
+    return value;
+  }
   if (mode == Mode::WebSocket) return VoiceWs::status();
   if (mode == Mode::Http) return VoiceHttp::status();
   VoiceStatus value;
   if (mode == Mode::Invalid) {
     value.stage = VoiceStage::Error;
-    snprintf(value.message, sizeof(value.message), "HTTPS/WSS REQUIRED");
+    snprintf(value.message, sizeof value.message, "HTTPS/WSS REQUIRED");
   }
   return value;
 }
 bool VoiceAssistant::busy() {
+  if (!voiceEnabled) return false;
   return mode == Mode::WebSocket ? VoiceWs::busy()
        : mode == Mode::Http ? VoiceHttp::busy() : false;
 }

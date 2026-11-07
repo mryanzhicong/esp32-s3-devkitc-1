@@ -110,7 +110,7 @@ void draw(GFXcanvas16 &canvas, uint32_t now, const VoiceStatus &voice,
   canvas.setCursor(25, 105);
   canvas.print("VOICE SESSION");
   canvas.setTextColor(voice.stage == VoiceStage::Error ? rgb(255, 166, 132)
-                                                       : accent);
+                     : voice.stage == VoiceStage::Disabled ? muted : accent);
   canvas.setTextSize(2);
   canvas.setCursor(25, 128);
   canvas.print(voice.message);
@@ -150,6 +150,7 @@ void draw(GFXcanvas16 &canvas, uint32_t now, const VoiceStatus &voice,
   canvas.drawFastHLine(12, 290, 216, rule);
   canvas.setTextColor(text);
   canvas.setCursor(13, 301);
-  canvas.print("HOLD: TALK  RELEASE: SEND");
+  canvas.print(voice.stage == VoiceStage::Disabled ? "AI VOICE OFF"
+                                                  : "HOLD: TALK  RELEASE: SEND");
 }
 }

@@ -347,20 +347,22 @@ void draw(GFXcanvas16 &canvas, const IndoorReading &indoor,
     drawStorage(canvas, resources.storage, kStorageTop - shift);
   }
   const int wifiTop = kWifiTop - shift;
+  const char *wifiState = !wifi.enabled ? "DISABLED"
+      : wifi.connected ? "CONNECTED" : "OFFLINE";
   cardHeading(canvas, wifiTop, kWifiHeight, "WI-FI",
-              wifi.connected ? "CONNECTED" : "OFFLINE",
+              wifiState,
               wifi.connected ? good : warning,
               selecting && selection == 2, card, border, muted, accent);
   char wifiValue[32];
-  snprintf(wifiValue, sizeof(wifiValue), "%.22s", wifi.ssid);
+  snprintf(wifiValue, sizeof(wifiValue), "%.22s", wifi.enabled ? wifi.ssid : "--");
   cardRow(canvas, wifiTop, 0, "SSID", wifiValue, text, muted);
   cardRow(canvas, wifiTop, 1, "IP", wifi.connected ? wifi.ip : "--", text, muted);
-  if (wifi.connected)
+  if (wifi.enabled && wifi.connected)
     snprintf(wifiValue, sizeof(wifiValue), "%d dBm / %u OF 4",
              wifi.rssi, static_cast<unsigned>(wifi.signalBars));
   else
     snprintf(wifiValue, sizeof(wifiValue), "%.22s", wifi.message);
-  cardRow(canvas, wifiTop, 2, wifi.connected ? "SIGNAL" : "DETAIL",
+  cardRow(canvas, wifiTop, 2, wifi.enabled && wifi.connected ? "SIGNAL" : "DETAIL",
           wifiValue, text, muted);
 
   const int clockTop = kClockTop - shift;

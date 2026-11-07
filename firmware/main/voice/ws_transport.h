@@ -2,9 +2,11 @@
 #include "voice/assistant.h"
 
 namespace VoiceWs {
-bool begin(const char *url, const char *token, const char *session);
+bool begin(const char *url, const char *token, const char *session, bool connected);
+void setNetworkConnected(bool connected);
 void start(bool wifiConnected);
 void finish();
+void end();
 void update(uint32_t now);
 VoiceStatus status();
 bool busy();

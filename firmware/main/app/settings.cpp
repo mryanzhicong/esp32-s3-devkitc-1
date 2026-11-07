@@ -10,7 +10,7 @@ constexpr Entry entries[] = {
     {"screen-off-v2", Settings::SCREEN_TIMEOUT_COUNT - 1},
     {"light-color", RgbLight::COLOR_COUNT - 1}, {"light-bright", 100},
     {"audio-on", 1}, {"reverse-knob", 1}, {"light-on", 1},
-    {"rotate-screen", 1}};
+    {"rotate-screen", 1}, {"voice-on", 1}};
 }
 
 Settings::Values Settings::load() {
@@ -26,6 +26,7 @@ Settings::Values Settings::load() {
   value.lightColor = store.getUChar("light-color", value.lightColor);
   value.lightBrightness = store.getUChar("light-bright", value.lightBrightness);
   value.screenRotated = store.getBool("rotate-screen", value.screenRotated);
+  value.voiceEnabled = store.getBool("voice-on", value.voiceEnabled);
   value.screenTimeout = store.getUChar("screen-off-v2", 0xff);
   if (value.screenTimeout == 0xff) {
     // Isolate old stored values here; application code only sees current values.

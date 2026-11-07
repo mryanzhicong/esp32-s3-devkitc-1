@@ -20,9 +20,9 @@
 | `network/wifi.*` | 扫描、已保存网络、连接尝试与临时热点 |
 | `network/provisioning.*` | 配网 HTTP 服务；通过快照与命令交接数据 |
 | `network/clock.*`、`weather.*` | NTP 与天气请求、校验和缓存 |
-| `voice/assistant.*` | 配置检查、会话标识、选择 HTTPS 或 WSS |
+| `voice/assistant.*` | 配置检查、AI 开关、会话标识、选择 HTTPS 或 WSS |
 | `voice/session.h`、`recording_buffer.h` | 公共录音缓存、状态切换与新会话重置 |
-| `voice/http_transport.*`、`ws_transport.*` | 各自的上传、响应及协议状态 |
+| `voice/http_transport.*`、`ws_transport.*` | 各自的上传、响应、协议状态及关闭清理 |
 | `audio/`、`devices/` | I²S 音频、SHT41、DS3231、RGB 灯 |
 | `diagnostics/` | 资源快照、执行耗时、设备事件 |
 
@@ -107,6 +107,9 @@ Flash 和 PSRAM 参数记录在 `sdkconfig.defaults` 与已纳入版本管理的
 - DS3231 不存在、OSF 置位或日期越界时不采用 RTC 时间，只记录日志；网络和 NTP 继续运行。
 - 语音失败清理完成前禁止启动下一轮。
 - Wi-Fi 初始化失败后不再执行后台维护，也不启动扫描和热点；其他界面和本地外设继续工作。
+- Wi-Fi 总开关关闭时停止 STA 和临时热点，保留网络列表；联网服务暂停，本地时钟、RTC 兜底和界面继续。开关状态保存于 `wifi-manager/enabled`，不新增任务。
+- AI 语音开关关闭时，空闲后停止 WebSocket 客户端、删除 `ai-voice`/`ai-ws`/`ai-ws-ack` 任务并释放录音与 WS 缓存；Wi-Fi 关闭会强制 AI 关闭。开关状态保存于 `climate-ui/voice-on`，忙时等待本轮结束后停止。
+- Wi-Fi 已打开但未连接时，AI 开关保持 ON，WS 客户端停止且不重连，状态为 `WIFI OFFLINE`；Wi-Fi 连上后重新启动客户端。Wi-Fi 已连接但网关不可达时仍按 3 秒重连。
 - 显示 DMA 等待上限为 1 秒。传输失败后停止绘制，保留可能仍在使用的 DMA 内存，主循环继续运行；重启后重新初始化屏幕。
 - 天气请求限制为 8192 B，超限响应不参与解析；网络错误保留已有有效天气和缓存。
 - 手机配网保留热点本机地址限制、临时令牌和成功取得 IP 后才保存候选凭据的规则。

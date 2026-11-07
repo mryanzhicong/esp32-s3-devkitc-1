@@ -68,6 +68,7 @@ void draw(GFXcanvas16 &canvas, uint8_t indoorStyle, uint8_t theme,
           const WifiStatus &wifi, uint8_t selection, uint16_t scrollOffset,
           bool soundEnabled,
           uint8_t soundVolume,
+          bool voiceEnabled, bool voiceStopping,
           bool reverseKnob, bool rotated180, uint8_t screenTimeout,
           bool lightEnabled, uint8_t lightColor, uint8_t lightBrightness,
           bool selecting, bool editing);

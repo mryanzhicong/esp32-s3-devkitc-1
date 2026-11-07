@@ -104,8 +104,8 @@ bool NetworkServices::begin() {
     if (!trafficReportingReady) esp_event_handler_unregister(IP_EVENT, IP_EVENT_TX_RX, onTraffic);
   }
   if (!trafficReportingReady) ESP_LOGW(LogTags::Wifi, "Traffic statistics unavailable");
-  if (esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK || !WifiManager::begin() ||
-      esp_wifi_start() != ESP_OK) goto failed;
+  if (esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK || !WifiManager::begin()) goto failed;
+  if (WifiManager::isEnabled() && esp_wifi_start() != ESP_OK) goto failed;
   initialized = true;
   if (!ClockService::begin()) ESP_LOGE(LogTags::Clock, "NTP initialization failed");
   if (!WeatherService::begin()) ESP_LOGE(LogTags::Weather, "Initialization failed");
@@ -133,10 +133,15 @@ void NetworkServices::update(uint32_t now) {
 }
 WifiStatus NetworkServices::wifi() {
   WifiStatus result;
-  result.connected=linkConnected;
-  result.speedAvailable = trafficReportingReady;
+  result.enabled = WifiManager::isEnabled();
+  result.connected = result.enabled && WifiManager::isLinked() && linkConnected.load();
+  result.speedAvailable = trafficReportingReady && result.enabled;
   result.bytesPerSecond = result.connected ? trafficBytesPerSecond : 0;
-  if(linkConnected){
+  if (!result.enabled) {
+    snprintf(result.message, sizeof result.message, "WI-FI OFF");
+    return result;
+  }
+  if (result.connected) {
     wifi_ap_record_t ap{};
     if(esp_wifi_sta_get_ap_info(&ap)==ESP_OK){
       result.rssi=ap.rssi;
@@ -153,7 +158,9 @@ WifiStatus NetworkServices::wifi() {
   }else snprintf(result.message,sizeof result.message,"WIFI / CONNECTING...");
   return result;
 }
-bool NetworkServices::connected() { return linkConnected.load(); }
+bool NetworkServices::connected() {
+  return WifiManager::isEnabled() && WifiManager::isLinked() && linkConnected.load();
+}
 bool NetworkServices::available() { return initialized; }
 ClockReading NetworkServices::clock() { return ClockService::reading(); }
 WeatherSnapshot NetworkServices::weather() { return WeatherService::snapshot(); }

@@ -13,6 +13,9 @@ struct Screen {
 };
 // NetworkServices retains link status/DNS; this module owns connection policy.
 bool begin();
+bool isEnabled();
+bool isLinked();
+bool setEnabled(bool on);
 void onEvent(esp_event_base_t base, int32_t id, void *data);
 void update(uint32_t now);
 void open();

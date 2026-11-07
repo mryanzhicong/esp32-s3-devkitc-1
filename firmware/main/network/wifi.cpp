@@ -36,7 +36,7 @@ char target[33] = {}, message[64] = "", apName[33] = {}, apPassword[64] = {}, cs
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 bool startedEvent = false, ipEvent = false, disconnectEvent = false, scanEvent = false;
 uint8_t disconnectReason = 0;
-bool scanning = false, linked = false;
+bool scanning = false, linked = false, radioEnabled = true;
 Credential attempt{};
 bool attempting = false, switching = false;
 uint32_t attemptAt = 0, switchAt = 0, lastAutomaticAt = 0, setupAt = 0;
@@ -61,6 +61,14 @@ bool persist(const Database &value) {
   nvs_close(handle);
   return err == ESP_OK;
 }
+bool persistEnabled(bool value) {
+  nvs_handle_t handle;
+  if (nvs_open("wifi-manager", NVS_READWRITE, &handle) != ESP_OK) return false;
+  esp_err_t err = nvs_set_u8(handle, "enabled", value ? 1 : 0);
+  if (err == ESP_OK) err = nvs_commit(handle);
+  nvs_close(handle);
+  return err == ESP_OK;
+}
 void rebuild() {
   if (!screenDirty) return;
   screenDirty = false;
@@ -73,6 +81,9 @@ void rebuild() {
   snprintf(ui.message, sizeof(ui.message), "%s", message);
   snprintf(ui.title, sizeof(ui.title), "%s", page == Page::Home ? "WI-FI" : page == Page::Scan ? "NEARBY NETWORKS" : page == Page::Saved ? "SAVED NETWORKS" : page == Page::Actions ? "NETWORK ACTIONS" : "PHONE SETUP");
   if (page == Page::Home) {
+    char value[48];
+    snprintf(value, sizeof(value), "Wi-Fi  %s", radioEnabled ? "ON" : "OFF");
+    row(value);
     row("Scan networks"); row("Saved networks"); row("Phone setup"); row("Back");
   } else if (page == Page::Scan) {
     for (uint8_t i = 0; i < networkCount; ++i) {
@@ -98,6 +109,7 @@ void rebuild() {
 }
 void go(Page next) { screenDirty = true; page = next; ui.selected = next == Page::Setup ? 4 : 0; rebuild(); }
 void scan() {
+  if (!radioEnabled) { say("WI-FI OFF - TURN ON FIRST"); return; }
   if (!NetworkServices::available()) { say("WI-FI UNAVAILABLE - RESTART"); return; }
   if (attempting || scanning) { say("BUSY - PLEASE WAIT"); return; }
   wifi_scan_config_t config{};
@@ -115,6 +127,7 @@ bool configure(const Credential &credential) {
   return esp_wifi_set_config(WIFI_IF_STA, &config) == ESP_OK;
 }
 void tryNetwork(const Credential &credential) {
+  if (!radioEnabled) { say("WI-FI OFF - TURN ON FIRST"); return; }
   if (!NetworkServices::available()) { say("WI-FI UNAVAILABLE - RESTART"); return; }
   if (attempting) { say("CONNECTING - PLEASE WAIT"); return; }
   if (savedIndex(credential.ssid) < 0 && database.count >= kSavedLimit) {
@@ -137,6 +150,7 @@ void stopSetup() {
   memset(apPassword, 0, sizeof(apPassword)); memset(csrf, 0, sizeof(csrf));
 }
 void startSetup() {
+  if (!radioEnabled) { say("WI-FI OFF - TURN ON FIRST"); return; }
   if (!NetworkServices::available()) { say("WI-FI UNAVAILABLE - RESTART"); return; }
   if (Provisioning::active()) { go(Page::Setup); return; }
   if (!apInterface) apInterface = esp_netif_create_default_wifi_ap();
@@ -170,10 +184,13 @@ void failAttempt(const char *text) {
 
 bool WifiManager::begin() {
   nvs_handle_t handle; size_t size = sizeof(database); bool valid = false;
+  uint8_t storedEnabled = 1;
   if (nvs_open("wifi-manager", NVS_READONLY, &handle) == ESP_OK) {
     valid = nvs_get_blob(handle, "networks", &database, &size) == ESP_OK && size == sizeof(database) && database.version == 1 && database.count <= kSavedLimit;
+    if (nvs_get_u8(handle, "enabled", &storedEnabled) != ESP_OK) storedEnabled = 1;
     nvs_close(handle);
   }
+  radioEnabled = storedEnabled != 0;
   if (valid) for (uint8_t i = 0; i < database.count; ++i)
     if (!memchr(database.items[i].ssid, 0, 33) || !database.items[i].ssid[0] || !memchr(database.items[i].password, 0, 65)) valid = false;
   if (!valid) {
@@ -186,7 +203,9 @@ bool WifiManager::begin() {
   }
   wifi_config_t empty{};
   if (esp_wifi_set_config(WIFI_IF_STA, &empty) != ESP_OK) return false;
-  say(database.count ? "WAITING FOR WI-FI" : "NO SAVED NETWORK - PHONE SETUP"); rebuild();
+  if (!radioEnabled) say("WI-FI OFF");
+  else say(database.count ? "WAITING FOR WI-FI" : "NO SAVED NETWORK - PHONE SETUP");
+  rebuild();
   return true;
 }
 void WifiManager::onEvent(esp_event_base_t base, int32_t id, void *data) {
@@ -201,6 +220,13 @@ void WifiManager::onEvent(esp_event_base_t base, int32_t id, void *data) {
   portEXIT_CRITICAL(&lock);
 }
 void WifiManager::update(uint32_t now) {
+  if (!radioEnabled) {
+    portENTER_CRITICAL(&lock);
+    startedEvent = ipEvent = disconnectEvent = scanEvent = false;
+    portEXIT_CRITICAL(&lock);
+    rebuild();
+    return;
+  }
   bool start, gotIp, disconnected, scanned, connectRequest, scanRequest; uint8_t reason;
   Credential request{};
   portENTER_CRITICAL(&lock);
@@ -276,6 +302,60 @@ void WifiManager::update(uint32_t now) {
   rebuild();
 }
 void WifiManager::open() { go(Page::Home); }
+bool WifiManager::isEnabled() { return radioEnabled; }
+bool WifiManager::isLinked() { return linked; }
+bool WifiManager::setEnabled(bool on) {
+  if (on == radioEnabled) return true;
+  if (!NetworkServices::available()) {
+    say("WI-FI UNAVAILABLE - RESTART");
+    rebuild();
+    return false;
+  }
+  if (on) {
+    if (esp_wifi_start() != ESP_OK) {
+      say("WI-FI START FAILED");
+      rebuild();
+      return false;
+    }
+    radioEnabled = true;
+    linked = false;
+    attempting = false;
+    switching = false;
+    scanning = false;
+    portENTER_CRITICAL(&lock);
+    startedEvent = ipEvent = disconnectEvent = scanEvent = false;
+    portEXIT_CRITICAL(&lock);
+    lastAutomaticAt = uptime_ms() - AppSettings::WIFI_RETRY_MS;
+    const bool saved = persistEnabled(true);
+    say(saved ? "WI-FI ON" : "WI-FI ON / NOT SAVED");
+    rebuild();
+    return true;
+  }
+  if (Provisioning::active()) {
+    attempting = false;
+    switching = false;
+    stopSetup();
+  }
+  esp_wifi_disconnect();
+  if (esp_wifi_stop() != ESP_OK) {
+    say("WI-FI STOP FAILED");
+    rebuild();
+    return false;
+  }
+  radioEnabled = false;
+  linked = false;
+  attempting = false;
+  switching = false;
+  scanning = false;
+  memset(&attempt, 0, sizeof(attempt));
+  portENTER_CRITICAL(&lock);
+  startedEvent = ipEvent = disconnectEvent = scanEvent = false;
+  portEXIT_CRITICAL(&lock);
+  const bool saved = persistEnabled(false);
+  say(saved ? "WI-FI OFF" : "WI-FI OFF / NOT SAVED");
+  rebuild();
+  return true;
+}
 void WifiManager::move(int32_t steps) {
   if (page == Page::Setup) return;
   const int next = static_cast<int>(ui.selected) + steps;
@@ -283,9 +363,11 @@ void WifiManager::move(int32_t steps) {
 }
 bool WifiManager::click() {
   if (page == Page::Home) {
-    if (ui.selected == 0) { scan(); go(Page::Scan); }
-    else if (ui.selected == 1) { go(Page::Saved); if (!database.count) say("NO SAVED NETWORKS"); }
-    else if (ui.selected == 2) { target[0] = 0; startSetup(); }
+    if (ui.selected == 0) setEnabled(!radioEnabled);
+    else if (!radioEnabled) say("WI-FI OFF - TURN ON FIRST");
+    else if (ui.selected == 1) { scan(); go(Page::Scan); }
+    else if (ui.selected == 2) { go(Page::Saved); if (!database.count) say("NO SAVED NETWORKS"); }
+    else if (ui.selected == 3) { target[0] = 0; startSetup(); }
     else return true;
   } else if (page == Page::Scan && ui.selected < networkCount) {
     const auto &network = networks[ui.selected]; snprintf(target, sizeof(target), "%s", network.ssid);
@@ -323,5 +405,5 @@ bool WifiManager::back() {
   if (page == Page::Setup) stopSetup();
   go(Page::Home); return false;
 }
-bool WifiManager::provisioning() { return Provisioning::active() || attempting; }
+bool WifiManager::provisioning() { return radioEnabled && (Provisioning::active() || attempting); }
 const WifiManager::Screen &WifiManager::screen() { return ui; }
