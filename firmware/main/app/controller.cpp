@@ -232,6 +232,9 @@ void handleInput(const Encoder::Event &event) {
         view = MENU;
         menuSelection = 0;
         menuScrollOffset = 0;
+      } else if (currentPage == AI_PAGE) {
+        if (VoiceAssistant::status().stage == VoiceStage::Playing)
+          VoiceAssistant::cancel();
       } else return;
     } else if (view == DEVICE_SCROLL) {
       view = PAGES;

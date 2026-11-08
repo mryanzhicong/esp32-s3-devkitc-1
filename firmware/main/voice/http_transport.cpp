@@ -24,6 +24,7 @@ constexpr size_t kReadBlock = 1024;
 constexpr uint32_t kDoneHoldMs = VoiceFormat::DONE_HOLD_MS;
 TaskHandle_t worker = nullptr;
 bool captureEnabled = false;
+bool cancelRequested = false;
 portMUX_TYPE stateLock = portMUX_INITIALIZER_UNLOCKED;
 VoiceSession conversation;
 const char *gatewayUrl = nullptr;
@@ -52,6 +53,12 @@ void capture(const int16_t *samples, size_t frames, void *) {
   if (captureEnabled) conversation.capture(samples, frames);
   portEXIT_CRITICAL(&stateLock);
 }
+bool cancelled() {
+  portENTER_CRITICAL(&stateLock);
+  const bool value = cancelRequested;
+  portEXIT_CRITICAL(&stateLock);
+  return value;
+}
 
 bool writeAll(esp_http_client_handle_t client, const uint8_t *data, size_t length) {
   size_t offset = 0;
@@ -79,6 +86,10 @@ bool playResponse(esp_http_client_handle_t client) {
   uint8_t header[kWavHeaderBytes];
   uint32_t rate = 0, remaining = 0;
   if (!readExact(client, header, sizeof(header)) || !Wav::parse(header, rate, remaining)) {
+    if (cancelled()) {
+      setState(VoiceStage::Ready, "HOLD TO TALK");
+      return false;
+    }
     setState(VoiceStage::Error, "INVALID WAV");
     return false;
   }
@@ -87,14 +98,26 @@ bool playResponse(esp_http_client_handle_t client) {
            static_cast<unsigned long>(rate), static_cast<unsigned long>(remaining));
   alignas(int16_t) uint8_t block[kReadBlock];
   while (remaining) {
+    if (cancelled()) {
+      setState(VoiceStage::Ready, "HOLD TO TALK");
+      return false;
+    }
     const size_t wanted = remaining < sizeof(block) ? remaining : sizeof(block);
     if (!readExact(client, block, wanted) ||
         !AudioOutput::writeAiPcm(reinterpret_cast<const int16_t *>(block),
                                  wanted / sizeof(int16_t), rate)) {
+      if (cancelled()) {
+        setState(VoiceStage::Ready, "HOLD TO TALK");
+        return false;
+      }
       setState(VoiceStage::Error, "PLAYBACK FAILED");
       return false;
     }
     remaining -= wanted;
+  }
+  if (cancelled()) {
+    setState(VoiceStage::Ready, "HOLD TO TALK");
+    return false;
   }
   setState(VoiceStage::Done, "DONE");
   return true;
@@ -195,6 +218,7 @@ void VoiceHttp::start(bool wifiConnected) {
     return;
   }
   portENTER_CRITICAL(&stateLock);
+  cancelRequested = false;
   const bool idle = !conversation.status.workerActive &&
                    (conversation.status.stage == VoiceStage::Ready ||
                     conversation.status.stage == VoiceStage::Done ||
@@ -225,6 +249,13 @@ void VoiceHttp::finish() {
     ESP_LOGI(LogTags::Http, "Uploading WAV");
     xTaskNotifyGive(worker);
   }
+}
+void VoiceHttp::cancel() {
+  if (!worker) return;
+  portENTER_CRITICAL(&stateLock);
+  cancelRequested = true;
+  portEXIT_CRITICAL(&stateLock);
+  AudioOutput::endAi();
 }
 void VoiceHttp::end() {
   portENTER_CRITICAL(&stateLock);

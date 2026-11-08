@@ -20,12 +20,16 @@ constexpr size_t kRecordFrames = VoiceFormat::MAX_RECORD_FRAMES;
 constexpr size_t kReceiveBytes = VoiceFormat::RECEIVE_BYTES;
 constexpr size_t kJsonBytes = VoiceFormat::CONTROL_BYTES;
 constexpr EventBits_t kConnected = BIT0, kReady = BIT1, kRecordingReady = BIT2;
+constexpr EventBits_t kCancelled = BIT3;
+constexpr uint32_t kCancelTimeoutMs = 2000;
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 VoiceSession conversation;
 TaskHandle_t worker = nullptr;
 TaskHandle_t acknowledger = nullptr;
 bool captureEnabled = false;
 bool networkConnected = false;
+bool cancelRequested = false;
+bool cancelNeedsReconnect = false;
 EventGroupHandle_t events = nullptr;
 esp_websocket_client_handle_t client = nullptr;
 uint8_t *receiveBuffer = nullptr;
@@ -60,6 +64,10 @@ void state(VoiceStage stage, const char *message) {
     snprintf(failure, sizeof(failure), "%.31s", message);
 #endif
   portENTER_CRITICAL(&lock);
+  if (cancelRequested && stage == VoiceStage::Done) {
+    portEXIT_CRITICAL(&lock);
+    return;
+  }
   conversation.transition(stage, uptime_ms(), message);
 #if APP_DIAGNOSTICS_ENABLED
   if (stage == VoiceStage::Error) {
@@ -72,6 +80,12 @@ void state(VoiceStage stage, const char *message) {
   if (stage == VoiceStage::Error) ESP_LOGE(LogTags::Ws, "%s", message);
 #endif
 }
+bool cancelled() {
+  portENTER_CRITICAL(&lock);
+  const bool value = cancelRequested;
+  portEXIT_CRITICAL(&lock);
+  return value;
+}
 void fail(const char *message, const char *diagnosticMessage = nullptr) {
 #if APP_DIAGNOSTICS_ENABLED
   char failure[sizeof(diagnostics.failure)] = {};
@@ -79,7 +93,7 @@ void fail(const char *message, const char *diagnosticMessage = nullptr) {
            diagnosticMessage ? diagnosticMessage : message);
 #endif
   portENTER_CRITICAL(&lock);
-  if (conversation.status.workerActive && !fault) {
+  if (conversation.status.workerActive && !fault && !cancelRequested) {
     fault = true; conversation.transition(VoiceStage::Error, uptime_ms(), message);
 #if APP_DIAGNOSTICS_ENABLED
     ++diagnostics.failures;
@@ -116,8 +130,12 @@ void control() {
       xEventGroupSetBits(events, kReady);
     }
     else fail("WS PROTOCOL VERSION");
+  } else if (!strcmp(type->valuestring, "cancelled")) {
+    if (cancelled()) xEventGroupSetBits(events, kCancelled);
   } else {
-    portENTER_CRITICAL(&lock); const bool active = conversation.status.workerActive; portEXIT_CRITICAL(&lock);
+    portENTER_CRITICAL(&lock);
+    const bool active = conversation.status.workerActive && !cancelRequested;
+    portEXIT_CRITICAL(&lock);
     if (active) {
       if (!strcmp(type->valuestring, "recording")) xEventGroupSetBits(events, kRecordingReady);
       else if (!strcmp(type->valuestring, "thinking")) {
@@ -189,7 +207,7 @@ void event(void *, esp_event_base_t, int32_t id, void *raw) {
     diagnostics.connected = false;
     portEXIT_CRITICAL(&lock);
 #endif
-    xEventGroupClearBits(events, kConnected | kReady | kRecordingReady);
+    xEventGroupClearBits(events, kConnected | kReady | kRecordingReady | kCancelled);
     fail("WS CONNECTION LOST"); return;
   }
   if (id != WEBSOCKET_EVENT_DATA) return;
@@ -210,7 +228,7 @@ void event(void *, esp_event_base_t, int32_t id, void *raw) {
   } else if (messageOpcode == 2) {
     portENTER_CRITICAL(&lock);
     const size_t length = data->data_len;
-    const bool valid = conversation.status.workerActive && audioStarted && !audioEnded &&
+    const bool valid = conversation.status.workerActive && !cancelRequested && audioStarted && !audioEnded &&
         length <= kReceiveBytes - (receivedBytes - consumedBytes) &&
         receivedBytes + length <= static_cast<size_t>(sampleRate) * 2 * VoiceFormat::MAX_REPLY_SECONDS;
     if (valid) {
@@ -238,7 +256,7 @@ void acknowledgeTask(void *) {
     // the I2S feeder, which has only a few DMA buffers of scheduling margin.
     vTaskDelay(pdMS_TO_TICKS(20));
     portENTER_CRITICAL(&lock);
-    const bool enabled = acknowledgementsEnabled && !fault;
+    const bool enabled = acknowledgementsEnabled && !fault && !cancelRequested;
     const uint32_t count = acknowledgementBytes;
     acknowledgementSending = enabled;
     portEXIT_CRITICAL(&lock);
@@ -268,6 +286,16 @@ bool waitFor(EventBits_t bits, uint32_t timeout) {
   }
   return false;
 }
+bool cancelTurn() {
+  xEventGroupClearBits(events, kCancelled);
+  constexpr char request[] = "{\"type\":\"cancel\"}";
+  if (esp_websocket_client_send_text(client, request, sizeof(request) - 1,
+                                    pdMS_TO_TICKS(kCancelTimeoutMs)) != sizeof(request) - 1)
+    return false;
+  const auto bits = xEventGroupWaitBits(events, kCancelled, pdTRUE, pdFALSE,
+                                        pdMS_TO_TICKS(kCancelTimeoutMs));
+  return (bits & (kConnected | kReady | kCancelled)) == (kConnected | kReady | kCancelled);
+}
 void turn() {
   if (!AudioOutput::beginAi()) { fail("SPEAKER MUTED"); return; }
   if (!waitFor(kConnected | kReady, 15000)) return;
@@ -295,6 +323,7 @@ void turn() {
   uint32_t acknowledged = 0;
   alignas(int16_t) uint8_t block[2048];
   while (!failed()) {
+    if (cancelled()) return;
     portENTER_CRITICAL(&lock);
     const size_t available = receivedBytes - consumedBytes;
     const bool ended = audioEnded, done = serverDone;
@@ -314,7 +343,9 @@ void turn() {
       memcpy(block, receiveBuffer + position, first); memcpy(block + first, receiveBuffer, count - first);
       consumedBytes += count;
       portEXIT_CRITICAL(&lock);
-      if (!AudioOutput::writeAiPcm(reinterpret_cast<const int16_t *>(block), count / 2, rate)) { fail("PLAYBACK FAILED"); return; }
+      if (!AudioOutput::writeAiPcm(reinterpret_cast<const int16_t *>(block), count / 2, rate)) {
+        fail("PLAYBACK FAILED"); return;
+      }
       acknowledged += count;
       portENTER_CRITICAL(&lock); acknowledgementBytes = acknowledged; portEXIT_CRITICAL(&lock);
       xTaskNotifyGive(acknowledger);
@@ -324,7 +355,9 @@ void turn() {
         // muting the amplifier. These silence frames are not gateway audio.
         const int16_t silence[256] = {};
         for (int i = 0; i < 6; ++i)
-          if (!AudioOutput::writeAiPcm(silence, 256, rate)) { fail("PLAYBACK FAILED"); return; }
+          if (!AudioOutput::writeAiPcm(silence, 256, rate)) {
+            fail("PLAYBACK FAILED"); return;
+          }
         drained = true;
       }
       if (done) { state(VoiceStage::Done, "DONE"); return; }
@@ -401,6 +434,17 @@ void task(void *) {
     turn();
     stopAcknowledgements();
     AudioOutput::endAi();
+    if (cancelled()) {
+      const bool confirmed = cancelTurn();
+      portENTER_CRITICAL(&lock);
+      cancelRequested = false;
+      cancelNeedsReconnect = !confirmed;
+      if (confirmed && conversation.status.stage == VoiceStage::Cancelling)
+        conversation.transition(VoiceStage::Ready, uptime_ms(), "HOLD TO TALK");
+      conversation.status.workerActive = false;
+      portEXIT_CRITICAL(&lock);
+      continue;
+    }
     const bool broken = failed();
 #if !APP_DIAGNOSTICS_ENABLED
     if (broken) ESP_LOGE(LogTags::Ws, "Turn failed; see device status for the error code");
@@ -476,11 +520,13 @@ void VoiceWs::setNetworkConnected(bool connected) {
 void VoiceWs::start(bool wifiConnected) {
   if (!worker || busy()) return;
   if (!networkConnected || !wifiConnected) { state(VoiceStage::Error, "WIFI OFFLINE"); return; }
+  if (status().stage == VoiceStage::Cancelling) return;
   if (!Microphone::status().ready) { state(VoiceStage::Error, "MIC NOT READY"); return; }
   portENTER_CRITICAL(&lock);
   receivedBytes = consumedBytes = 0;
   inputFinished = fault = audioStarted = audioEnded = serverDone = false; sampleRate = 0;
   acknowledgementBytes = 0; acknowledgementsEnabled = true;
+  cancelRequested = false;
   conversation.start(uptime_ms(), true);
 #if APP_DIAGNOSTICS_ENABLED
   diagnostics.turnStartedAt = conversation.status.stageStartedMs;
@@ -497,10 +543,23 @@ void VoiceWs::finish() {
   portEXIT_CRITICAL(&lock);
   if (shortRecording) fail("TOO SHORT");
 }
+void VoiceWs::cancel() {
+  if (!worker) return;
+  portENTER_CRITICAL(&lock);
+  if (!conversation.status.workerActive || conversation.status.stage != VoiceStage::Playing || fault) {
+    portEXIT_CRITICAL(&lock);
+    return;
+  }
+  cancelRequested = true;
+  conversation.transition(VoiceStage::Cancelling, uptime_ms(), "STOPPING");
+  portEXIT_CRITICAL(&lock);
+  AudioOutput::endAi();
+}
 void VoiceWs::end() {
   portENTER_CRITICAL(&lock);
   captureEnabled = false;
   conversation.status.workerActive = false;
+  cancelNeedsReconnect = false;
   portEXIT_CRITICAL(&lock);
   Microphone::setPcmSink(nullptr, nullptr);
   if (client) {
@@ -527,6 +586,21 @@ void VoiceWs::update(uint32_t now) {
   reportDiagnostics();
 #endif
   const VoiceStatus voice = status();
+  if (voice.stage == VoiceStage::Cancelling && !voice.workerActive) {
+    portENTER_CRITICAL(&lock);
+    const bool restart = cancelNeedsReconnect;
+    cancelNeedsReconnect = false;
+    portEXIT_CRITICAL(&lock);
+    if (restart) {
+      esp_websocket_client_stop(client);
+      xEventGroupClearBits(events, kConnected | kReady | kRecordingReady | kCancelled);
+      state(VoiceStage::Cancelling, "RECONNECTING");
+      if (esp_websocket_client_start(client) != ESP_OK)
+        state(VoiceStage::Error, "WS START FAILED");
+    } else if ((xEventGroupGetBits(events) & (kConnected | kReady)) == (kConnected | kReady)) {
+      state(VoiceStage::Ready, "HOLD TO TALK");
+    }
+  }
   if (voice.stage == VoiceStage::Recording && now - voice.stageStartedMs >= VoiceFormat::MAX_RECORD_MS) finish();
   if (voice.stage == VoiceStage::Done && !voice.workerActive && now - voice.stageStartedMs >= VoiceFormat::DONE_HOLD_MS) state(VoiceStage::Ready, "HOLD TO TALK");
 }

@@ -150,7 +150,10 @@ void draw(GFXcanvas16 &canvas, uint32_t now, const VoiceStatus &voice,
   canvas.drawFastHLine(12, 290, 216, rule);
   canvas.setTextColor(text);
   canvas.setCursor(13, 301);
-  canvas.print(voice.stage == VoiceStage::Disabled ? "AI VOICE OFF"
-                                                  : "HOLD: TALK  RELEASE: SEND");
+  const char *hint = voice.stage == VoiceStage::Disabled ? "AI VOICE OFF"
+                   : voice.stage == VoiceStage::Playing ? "CLICK: STOP"
+                   : voice.stage == VoiceStage::Cancelling ? "PLEASE WAIT"
+                   : "HOLD: TALK  RELEASE: SEND";
+  canvas.print(hint);
 }
 }

@@ -299,6 +299,50 @@ def test_ws_disconnect_cancels_upstream_and_releases_slot(fake_streaming):
         assert app.state.runtime.sessions["test"].history == []
 
 
+def test_ws_cancel_playback_then_record_on_same_connection(fake_streaming, monkeypatch):
+    from gateway import streaming
+
+    original_synthesize = streaming.synthesize
+    cancelled = []
+    calls = 0
+
+    async def synthesize(config, chunks, output):
+        nonlocal calls
+        calls += 1
+        if calls != 1:
+            await original_synthesize(config, chunks, output)
+            return
+        try:
+            assert await chunks.get()
+            await output(b"\x01\x00" * 100)
+            await asyncio.Event().wait()
+        finally:
+            cancelled.append(True)
+
+    monkeypatch.setattr(streaming, "synthesize", synthesize)
+    app = create_app(config("ws"))
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/v1/turn", headers=headers()) as socket:
+            assert socket.receive_json()["type"] == "ready"
+            socket.send_json({"type": "text", "text": "打断这轮"})
+            for kind in ("thinking", "transcript", "audio_start"):
+                assert socket.receive_json()["type"] == kind
+            assert len(socket.receive_bytes()) == 200
+            socket.send_json({"type": "cancel"})
+            assert socket.receive_json() == {"type": "cancelled"}
+            assert cancelled == [True]
+            assert app.state.runtime.active == 0
+            assert app.state.runtime.sessions["test"].history == []
+
+            socket.send_json({"type": "start", "sample_rate": 16000, "channels": 1})
+            assert socket.receive_json()["type"] == "recording"
+            for _ in range(3):
+                socket.send_bytes(b"\x00\x00" * 1600)
+            socket.send_json({"type": "finish"})
+            assert consume(socket)[0] == 200
+        assert len(app.state.runtime.sessions["test"].history) == 2
+
+
 def test_streaming_provider_asr_and_pcm_fragments(monkeypatch):
     from contextlib import asynccontextmanager
     from gateway.providers import streaming

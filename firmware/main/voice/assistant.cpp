@@ -98,6 +98,14 @@ void VoiceAssistant::finish() {
   if (mode == Mode::WebSocket) VoiceWs::finish();
   else if (mode == Mode::Http) VoiceHttp::finish();
 }
+bool VoiceAssistant::cancel() {
+  if (!voiceEnabled || !busy()) return false;
+  const VoiceStatus value = status();
+  if (value.stage != VoiceStage::Playing) return false;
+  if (mode == Mode::WebSocket) VoiceWs::cancel();
+  else if (mode == Mode::Http) VoiceHttp::cancel();
+  return true;
+}
 void VoiceAssistant::update(uint32_t now) {
   if (!voiceEnabled) return;
   if (mode == Mode::WebSocket) VoiceWs::update(now);

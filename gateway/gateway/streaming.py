@@ -92,6 +92,19 @@ class Connection:
             self.reserved.release()
             self.reserved = None
 
+    async def stop_turn(self):
+        try:
+            if self.task is not None:
+                self.task.cancel()
+                await asyncio.gather(self.task, return_exceptions=True)
+        finally:
+            self.task = None
+            self.release()
+        self.phase = "idle"
+        self.input_ready = False
+        self.audio = asyncio.Queue(maxsize=16)
+        self.sent = self.played = self.received = 0
+
     async def control(self, kind: str, **fields):
         async with self.send_lock:
             await self.socket.send_json({"type": kind, **fields})
@@ -218,16 +231,12 @@ class Connection:
                         self.played = count
                         self.credit.notify_all()
                 elif kind == "cancel":
-                    break  # Closing cancels providers and prevents stale audio.
+                    await self.stop_turn()
+                    await self.control("cancelled")
                 else:
                     raise GatewayError("PROTOCOL", "Unexpected control message")
         finally:
-            try:
-                if self.task:
-                    self.task.cancel()
-                    await asyncio.gather(self.task, return_exceptions=True)
-            finally:
-                self.release()
+            await self.stop_turn()
 
 
 def register(app, gateway: Runtime):

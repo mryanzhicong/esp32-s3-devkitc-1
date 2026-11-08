@@ -7,6 +7,7 @@ bool begin(const char *url, const char *token, const char *session, bool connect
 void setNetworkConnected(bool connected);
 void start(bool wifiConnected);
 void finish();
+void cancel();
 void end();
 void update(uint32_t now);
 VoiceStatus status();

@@ -58,6 +58,8 @@ Wi-Fi 菜单第一行是总开关，默认 ON，状态保存在 NVS 的 `wifi-ma
 
 Wi-Fi 已打开但未连接时，AI 保持 ON，WebSocket 客户端暂停，AI 页面显示 `WIFI OFFLINE`；Wi-Fi 连上后自动恢复，不持续重连。Wi-Fi 已连接但网关不可达时仍会重连，关闭 AI 后停止。
 
+AI 回复播放时，短按编码器停止播放。WS 模式显示 `STOPPING`，收到网关的 `cancelled` 确认后回到 `HOLD TO TALK`，可以在同一连接上重新按住说话。HTTP 模式由语音任务结束当前播放请求。
+
 Wi-Fi 关闭时 AI 强制关闭并保存为 OFF；Wi-Fi 恢复后需要手动重新打开。AI 正在对话时关闭，设置页显示 `STOPPING`，本轮结束后停止。
 
 ### 扫描网络

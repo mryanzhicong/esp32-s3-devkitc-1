@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 enum class VoiceStage : uint8_t {
-  Unconfigured, Disabled, Ready, Recording, Uploading, Playing, Done, Error
+  Unconfigured, Disabled, Ready, Recording, Uploading, Playing, Done, Error, Cancelling
 };
 
 struct VoiceStatus {
@@ -29,6 +29,7 @@ bool enabled();
 void setNetworkConnected(bool connected);
 void start(bool wifiConnected);
 void finish();
+bool cancel();
 void update(uint32_t now);
 VoiceStatus status();
 bool busy();
