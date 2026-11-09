@@ -25,22 +25,7 @@ uint32_t lastNtpAt = 0;
 uint32_t lastRtcCheck = 0;
 uint32_t seenSyncs = 0;
 
-void timeSynced(struct timeval *received) {
-  if (!received || received->tv_sec <= kEarliestValidTime) {
-    ESP_LOGW(LogTags::Clock, "Ignoring invalid NTP timestamp: %lld",
-           received ? static_cast<long long>(received->tv_sec) : -1LL);
-    return;
-  }
-  // The first valid NTP sync is authoritative even when the RTC seeded the
-  // system clock; later SNTP updates remain in smooth mode.
-  if (!ntpValidated) {
-    if (settimeofday(received, nullptr) != 0) {
-      ESP_LOGE(LogTags::Clock, "Could not initialize system clock from NTP");
-      return;
-    }
-    ntpValidated = true;
-    esp_sntp_set_sync_mode(SNTP_SYNC_MODE_SMOOTH);
-  }
+void recordNtpSync(time_t received) {
   const time_t now = time(nullptr);
   struct tm local{};
   if (!localtime_r(&now, &local)) return;
@@ -49,18 +34,55 @@ void timeSynced(struct timeval *received) {
   portENTER_CRITICAL(&dataLock);
   memcpy(lastSync, syncedAt, sizeof lastSync);
   syncCount += 1;
-  rtcWriteTime = received->tv_sec;
+  rtcWriteTime = received;
   rtcWritePending = true;
   portEXIT_CRITICAL(&dataLock);
   ESP_LOGI(LogTags::Clock, "UTC+8 sync %s", syncedAt);
 }
 
 }
+
+// ESP-IDF's weak default applies the time before notifying the application.
+// Override the update hook so invalid timestamps never reach the system clock.
+extern "C" void sntp_sync_time(struct timeval *received) {
+  if (!received || received->tv_sec <= kEarliestValidTime ||
+      received->tv_usec < 0 || received->tv_usec >= 1000000) {
+    ESP_LOGW(LogTags::Clock, "Ignoring invalid NTP timestamp: %lld",
+             received ? static_cast<long long>(received->tv_sec) : -1LL);
+    return;
+  }
+
+  if (ntpValidated) {
+    timeval current{};
+    if (gettimeofday(&current, nullptr) == 0) {
+      constexpr int64_t microsPerSecond = 1000000;
+      const int64_t offset =
+          (static_cast<int64_t>(received->tv_sec) - current.tv_sec) * microsPerSecond +
+          received->tv_usec - current.tv_usec;
+      timeval adjustment{};
+      adjustment.tv_sec = offset / microsPerSecond;
+      adjustment.tv_usec = offset % microsPerSecond;
+      if (adjtime(&adjustment, nullptr) == 0) {
+        sntp_set_sync_status(SNTP_SYNC_STATUS_IN_PROGRESS);
+        recordNtpSync(received->tv_sec);
+        return;
+      }
+    }
+  }
+
+  // Step the first valid sync and offsets that are too large to slew.
+  if (settimeofday(received, nullptr) != 0) {
+    ESP_LOGE(LogTags::Clock, "Could not apply NTP time");
+    return;
+  }
+  ntpValidated = true;
+  sntp_set_sync_status(SNTP_SYNC_STATUS_COMPLETED);
+  recordNtpSync(received->tv_sec);
+}
+
 bool ClockService::begin() {
   esp_sntp_config_t ntp=ESP_NETIF_SNTP_DEFAULT_CONFIG(AppSettings::NTP_SERVER);
-  // Keep the first sync a step; timeSynced switches to smooth after it succeeds.
-  ntp.smooth_sync=false;
-  ntp.sync_cb=timeSynced;
+  ntp.wait_for_sync = false;
   return esp_netif_sntp_init(&ntp) == ESP_OK;
 }
 void ClockService::update(uint32_t now) {

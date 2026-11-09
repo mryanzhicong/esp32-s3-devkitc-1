@@ -73,7 +73,9 @@ CPU、任务、堆和 NVS 统计仍仅在设备相关页面可见时每秒读取
 
 DS3231 与 SHT41 共用 J6/J7 的 I²C 总线（0x68 / 0x44，100 kHz，3V3）。`app_main()` 在界面初始化前读取 RTC，校验 OSF 和日期范围后设置系统时间；无效时不采用，首屏保持未校时，等待 NTP。
 
-联网后继续使用 `AppSettings::NTP_SERVER` 和当前 15 分钟 SNTP 周期。首次有效同步步进系统时间并切换 smooth，后续同步平滑微调；SNTP 回调只记录待写时间，主任务在 `ClockService::update()` 中回写 RTC，回调内不执行 I²C 操作。写入成功后清除 OSF。
+联网后继续使用 `AppSettings::NTP_SERVER` 和当前 15 分钟 SNTP 周期。固件在 `sntp_sync_time()` 中先校验时间戳，再更新系统时间。首次有效同步直接设置时间，后续优先平滑校正，偏差过大时直接设置。
+
+有效同步后，主任务在 `ClockService::update()` 中回写 RTC。写入成功后清除 OSF。
 
 连续 30 分钟没有 NTP 成功时，主任务每 5 分钟读取 RTC；差值达到 1 秒才设置系统时间，且不写 RTC。NTP 恢复后仍以 NTP 为准。
 
