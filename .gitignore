@@ -7,9 +7,9 @@ ws/config.json
 __pycache__/
 .pytest_cache/
 *.pyc
-firmware/build/
-firmware/managed_components/
-firmware/sdkconfig.old
-/firmware/config.h
+/boards/*/firmware/build/
+/boards/*/firmware/managed_components/
+/boards/*/firmware/sdkconfig.old
+/boards/*/firmware/config.h
 /.vscode/
-/firmware/.vscode/
+/boards/*/firmware/.vscode/
