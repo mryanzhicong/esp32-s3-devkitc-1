@@ -1,0 +1,48 @@
+#pragma once
+#include <stdint.h>
+
+namespace Settings {
+constexpr uint8_t SCREEN_TIMEOUT_COUNT = 7;
+constexpr uint8_t SCREEN_TIMEOUT_OFF = 6;
+constexpr uint8_t SCREEN_TIMEOUT_DEFAULT = 2;
+inline constexpr uint32_t SCREEN_TIMEOUT_MS[] = {
+    10000, 30000, 60000, 180000, 300000, 600000, 0};
+
+struct Values {
+  uint8_t volume = 12;
+  uint8_t screenTimeout = SCREEN_TIMEOUT_DEFAULT;
+  uint8_t lightColor = 4;
+  uint8_t lightBrightness = 13;
+  bool soundEnabled = true;
+  bool lightEnabled = false;
+  bool screenRotated = false;
+  bool voiceEnabled = true;
+  uint8_t gatewayProtocol = 1;  // 0: HTTPS, 1: WSS
+};
+
+enum class Key : uint8_t {
+  Volume, ScreenTimeout, LightColor, LightBrightness,
+  SoundEnabled, LightEnabled, ScreenRotated, VoiceEnabled, GatewayProtocol, Count
+};
+
+struct Descriptor {
+  Key key;
+  const char *name;
+  const char *storageKey;
+  uint8_t maximum;
+  uint8_t Values::*number;
+  bool Values::*flag;
+
+  uint8_t get(const Values &values) const { return number ? values.*number : values.*flag; }
+  void set(Values &values, uint8_t value) const {
+    if (number) values.*number = value;
+    else values.*flag = value != 0;
+  }
+};
+
+constexpr auto KEY_COUNT = static_cast<unsigned>(Key::Count);
+const Descriptor (&descriptors())[KEY_COUNT];
+Values load();
+// Persist before publishing the new value to the application.
+bool save(Key key, uint8_t value);
+}

@@ -9,7 +9,7 @@
 | 查看或编辑原理图、PCB | [嘉立创 EDA 原生工程](hardware/design/esp32-s3-devkitc-1/ESP32-S3-DevKitC-1.eprj3) |
 | 投板与采购 | [生产资料与工艺参数](hardware/fabrication/README.md) |
 | 接线、装配和固定 | [接线与电源](docs/wiring.md)、[装配](docs/assembly.md)、[机械尺寸](docs/mechanical.md)、[引脚表](docs/pinmap.csv) |
-| 配置、编译与烧录 | 便携版 ESP-IDF 工程待补充 |
+| 配置、编译与烧录 | [便携版固件说明](firmware/README.md) |
 | 上电、联调和验证 | [联调流程](docs/bring-up.md)、[整机验收](docs/acceptance.md) |
 
 ## PCB 正反面
