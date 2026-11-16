@@ -1,13 +1,16 @@
 # ESP32-S3 语音网关
 
-网关以单进程运行，通过 `config.json` 中的 `server.mode` 选择模式：
+网关以单进程运行，通过 `config.json` 中的 `server.mode` 选择启用的接口：
 
-- `http`：启用 HTTP 接口，读取 `http` 上游配置分组。
-- `ws` 或 `websocket`：启用 WebSocket 接口，读取 `ws` 上游配置分组。
+- `http`：只启用 HTTP 接口，使用 `pipelines.http`。
+- `ws` 或 `websocket`：只启用 WebSocket 接口，使用 `pipelines.ws`。
+- `both`：同时启用两种接口，各用自己的管线。设备可以随时在 HTTP 与 WS 之间切换，网关无需重启。
 
-一次只启用一种模式，修改配置后重启服务生效。
+修改配置后重启服务生效。未启用接口的管线不校验、不实例化。
 
-会话历史保存在内存中，服务重启后清空。
+会话历史保存在内存中，服务重启后清空。两种接口共用并发名额、频率限制和会话：同一个 `X-Session-Id` 无论走 HTTP 还是 WS，都延续同一段历史。
+
+两种接口使用 [pipeline.py](gateway/pipeline.py) 中同一套流式管线逻辑：LLM 增量输出按句切分后送入 TTS，PCM 经有界缓存输出。HTTP 模式把 PCM 收集完后封装为 WAV 返回，WS 模式边生成边下发。设备侧协议为 v1。
 
 ## 文件结构
 
@@ -20,15 +23,25 @@ gateway/
 │   ├── config.py                       # 统一配置校验
 │   ├── runtime.py                      # 并发、限流、会话与历史
 │   ├── errors.py                       # 认证、错误与日志脱敏
-│   ├── audio.py                        # WAV 校验和单声道转换
-│   ├── http.py                         # HTTP 请求与响应协议
-│   ├── streaming.py                    # WS 状态机、缓冲与播放确认
+│   ├── audio.py                        # WAV 解析（含流式头）与立体声下混
+│   ├── pipeline.py                     # 唯一的语音管线：STT → LLM → 分句 → TTS
+│   ├── transports/
+│   │   ├── http.py                     # HTTP v1 接口
+│   │   └── ws.py                       # WS v1 状态机与播放确认窗口
 │   └── providers/
-│       ├── __init__.py
-│       ├── http.py                     # HTTP STT / LLM / TTS 异步适配
-│       └── streaming.py                # WS STT / TTS 与 LLM SSE 适配
+│       ├── __init__.py                 # 适配器注册表
+│       ├── base.py                     # 接口、公共字段与上游辅助
+│       ├── openai.py                   # OpenAI 兼容 LLM（SSE）
+│       ├── senseaudio.py               # SenseAudio ASR / TTS（WS 与 HTTP）
+│       └── deepseek.py                 # DeepSeek ASR / TTS
 ├── tests/
-│   └── test_gateway.py                 # 接口、运行时和上游协议回归测试
+│   ├── helpers.py                      # 测试配置与模拟 provider
+│   ├── test_config.py                  # 配置校验
+│   ├── test_pipeline.py                # 音频解析、分句、管线
+│   ├── test_http.py                    # HTTP 接口与运行时
+│   ├── test_ws.py                      # WS 接口与流控
+│   ├── test_modes.py                   # http / ws / both 模式
+│   └── test_providers.py               # 上游协议格式
 ├── deploy/
 │   ├── apache.conf.example             # Apache 反向代理配置
 │   └── voice-gateway.service.example   # systemd 服务配置
@@ -54,7 +67,7 @@ gateway/
 - `providers`：各厂商/各阶段的地址、协议、密钥和参数。
 - `pipelines`：HTTP/WS 两条管线分别引用 `stt`、`llm`、`tts` 使用的 provider。
 
-`providers` 和 `pipelines` 的写法见下文“provider 与 pipeline”。`server.mode` 只决定启用哪条管线；未选中的管线不会实例化。
+`providers` 和 `pipelines` 的写法见下文“provider 与 pipeline”。`server.mode` 决定启用哪些接口及对应管线；未启用的管线不会实例化。
 
 密钥直接写入对应 provider 的 `api_key`。`api_key_env` 已移除；旧配置出现该字段会直接报错，不会静默忽略。
 
@@ -62,8 +75,9 @@ gateway/
 
 请求限制：
 
-- HTTP 请求体上限为 3 MiB，WAV 时长另受 `server.max_record_seconds` 限制。
-- DeepSeek ASR 单次最长 120 秒，且只支持 HTTP 模式；HTTP 模式的 3 MiB 请求体约对应 16 kHz 单声道 WAV 98 秒。需要更长录音时，要同时提高 [http.py](gateway/http.py) 的请求体上限。
+- HTTP 请求体上限为 3 MiB，WAV 时长另受 `server.max_record_seconds`（1–120 秒）限制。
+- WS 录音上限取 `server.max_record_seconds` 与 15 秒中的较小值，因此 `both` 模式下可以给 HTTP 设更长的上限。
+- DeepSeek ASR 单次最长 120 秒，且只支持 HTTP 模式；HTTP 模式的 3 MiB 请求体约对应 16 kHz 单声道 WAV 98 秒。需要更长录音时，要同时提高 [transports/http.py](gateway/transports/http.py) 的请求体上限。
 - `server.turn_timeout_seconds` 限制整轮处理时间，超时取消上游调用并释放名额。
 
 会话行为：
@@ -86,11 +100,13 @@ python server.py --config config.json
 
 | 接口 | 请求 | 成功响应 |
 | --- | --- | --- |
-| `GET /health` | 无需令牌 | `{"status":"ready"}` |
-| `POST /v1/turn` | `audio/wav`，PCM16，单/双声道，8–48 kHz，时长不超过配置上限 | 单声道 PCM16 WAV；响应头 `X-Transcript-Base64`、`X-Reply-Base64` |
+| `GET /health` | 无需令牌 | `{"status":"ready"}`；`both` 模式见下文 |
+| `POST /v1/turn` | `audio/wav`，PCM16，单/双声道（双声道先下混为单声道），8–48 kHz 且须为所选 STT 支持的采样率，时长不超过配置上限 | 单声道 PCM16 WAV；响应头 `X-Transcript-Base64`、`X-Reply-Base64` |
 | `POST /v1/text-turn` | `application/json`，`{"text":"..."}`，1–4000 字符 | 单声道 PCM16 WAV；响应头 `X-Reply-Base64` |
 
 语音请求执行 STT → LLM → TTS；文字请求执行 LLM → TTS。失败不会写入会话历史。
+
+回复超过 `assistant.max_reply_chars` 时，网关停止读取 LLM，并在上限内最后一个句号或逗号处截断，不报错。
 
 Base64 响应头使用 UTF-8 文本编码。用 GET 访问两个 POST 接口会返回 405。
 
@@ -100,7 +116,7 @@ Base64 响应头使用 UTF-8 文本编码。用 GET 访问两个 POST 接口会�
 
 连接 `/ws/v1/turn`，认证和会话头与 HTTP 相同。
 
-`GET /health` 返回 `{"status":"ready","transport":"websocket","protocol":1}`。
+`GET /health` 返回 `{"status":"ready","transport":"websocket","protocol":1}`。`both` 模式返回 `{"status":"ready","transports":["http","websocket"],"protocol":1}`。
 
 语音请求按以下顺序发送：
 
@@ -132,7 +148,7 @@ Base64 响应头使用 UTF-8 文本编码。用 GET 访问两个 POST 接口会�
 
 请求经过 `设备 → Apache HTTPS/WSS → 127.0.0.1:8766 → 模型服务`。
 
-HTTP 和 WS 使用同一个后端端口，修改模式后只需重启一个 Python 服务。Apache 的代理规则无需随模式切换。
+HTTP 和 WS 使用同一个后端端口，`both` 模式下两者同时可用。修改模式后只需重启一个 Python 服务，Apache 的代理规则无需随模式切换。
 
 ### 1. 确认环境和端口
 
@@ -221,13 +237,13 @@ python -c 'import secrets; print(secrets.token_urlsafe(32))'
 | 字段 | 填写方式 |
 | --- | --- |
 | `server.host` / `server.port` | 使用当前代理时保持 `127.0.0.1` / `8766` |
-| `server.mode` | `http` 或 `ws`；`websocket` 与 `ws` 等价 |
+| `server.mode` | `http`、`ws` 或 `both`；`websocket` 与 `ws` 等价。设备会在两种协议间切换时用 `both` |
 | `server.device_token` | 至少 32 字符的独立设备令牌，替换模板占位值 |
 | `providers` | 各厂商/阶段的地址、协议、`api_key` 和 `options` |
 | `pipelines` | HTTP/WS 管线，按 `stt`、`llm`、`tts` 引用 provider |
 | `assistant.system_prompt` | 助手提示词 |
 | `assistant.history_turns` / `max_reply_chars` | 历史轮数与回复字符上限 |
-| `assistant.text_chunk_chars` | WS 模式送给 TTS 的文本分段长度 |
+| `assistant.text_chunk_chars` | 送给 TTS 的文本分段上限；优先在句末切分，其次在逗号、顿号或空格处，最后才按长度硬切 |
 | `server.audio_window_bytes` | WS 音频确认窗口，4096–65536 范围内的偶数，模板为 65536 |
 
 密钥直接写入 provider 的 `api_key`。各阶段可以使用同一厂商 key，也可以分别覆盖；模型名、音色及调用权限以实际账号为准。
@@ -249,16 +265,30 @@ vendor.stage.variant    例如 deepseek.tts.ws、senseaudio.tts.http
 | `endpoint_url` | STT/TTS 的完整 URL；LLM 使用 `base_url` |
 | `api_key` | 直接写入的密钥；留空则不发送认证头。可放在 vendor 层作为默认值，stage 内同名值优先 |
 | `timeout_seconds` | 该阶段超时，1–120 秒 |
-| `options` | provider 私有参数，例如 `model`、`voice_id`、`format`、`sample_rate` |
+| `options` | provider 私有参数，例如 `model`、`voice_id`、`sample_rate`。每个适配器只接受自己声明的字段，未知字段或越界取值在启动时报错 |
+
+适配器由 `protocol` 和 URL 协议头共同决定：`wss://` 选择流式适配器，`https://` 选择 HTTP 适配器。可用组合：
+
+| 阶段 | `protocol` | `ws(s)://` | `http(s)://` |
+| --- | --- | --- | --- |
+| `llm` | `openai` | — | Chat Completions（SSE） |
+| `stt` | `senseaudio` | 实时识别，仅 16 kHz | 文件转写 |
+| `stt` | `deepseek` | — | 整段识别 |
+| `tts` | `senseaudio` | 流式合成 | 一次性合成 |
+| `tts` | `deepseek` | 流式合成 | 整段合成（请求 PCM） |
+
+SenseAudio TTS 的 `speed` 为 0.5–2、`vol` 为 0.01–10、`pitch` 为 −12–12，`sample_rate` 取 8000/16000/22050/24000/32000/44100。
 
 示例配置的路由是：
 
 - HTTP：`deepseek.stt` → `deepseek.llm` → `deepseek.tts.http`（三项都是 DeepSeek 原生 HTTP 接口）
 - WS：`senseaudio.stt.ws` → `deepseek.llm` → `senseaudio.tts.ws`（WS 需要流式 ASR）
 
-DeepSeek ASR 是整段 HTTP 接口，不支持流式识别，因此 **WS 模式不接受 `deepseek.stt`**；配置校验会直接报错，不会缓冲录音后伪装成流式。需要 DeepSeek ASR 时请使用 HTTP 模式。DeepSeek TTS 的 WS 输出为 24 kHz 单声道 PCM，`sample_rate` 必须为 `24000`，这是 DeepSeek WebSocket TTS 的原生格式。
+WS 模式要求流式 ASR：DeepSeek ASR 和 SenseAudio 文件转写都是整段接口，**WS 模式不接受 `deepseek.stt` 和 `senseaudio.stt.http`**，配置校验会直接报错。需要它们时请配置在 `pipelines.http`。DeepSeek ASR 只接受 8000/16000/22050/24000/32000/44100/48000 Hz 的录音，其他采样率返回 422。
 
-DeepSeek ASR/TTS 没有 `model` 参数；DeepSeek TTS 也不支持 `speed`/`vol`/`pitch`。这些字段写在 DeepSeek stage 里会直接报错，不会静默忽略。DeepSeek HTTP TTS 的 `sample_rate` 同样不接受，采样率以返回的 WAV 为准。
+DeepSeek TTS 固定输出 24 kHz 单声道 PCM。HTTP 适配器也请求 `pcm` 格式，由网关自己封装 WAV，避免流式 WAV 头的长度字段问题。
+
+DeepSeek ASR 没有 `model`、`language` 参数；DeepSeek TTS 只接受 `voice_id`（`stella` 或 `tide`）和 `filter_markdown`，不支持 `model`、`speed`、`vol`、`pitch`、`format`、`sample_rate`。这些字段写在 DeepSeek stage 里会直接报错，不会静默忽略。
 
 DeepSeek LLM 的 `options.model` 使用 `deepseek-flash`（V4.1-Flash）；ASR/TTS 是独立的 `/v1/tools/asr`、`/v1/tools/tts` 工具接口，不设置 `model`。如果改用 Chat Completions 的 `deepseek-flash` 内置工具方式来串联语音能力，那是另一套请求形态，不是当前网关的独立工具 API 路径。
 
@@ -280,7 +310,7 @@ import json
 from gateway.config import validate
 with open('config.json', encoding='utf-8') as file:
     config = validate(json.load(file))
-print('配置通过，模式:', config['server']['mode'], '端口:', config['server']['port'])
+print('配置通过，模式:', config.server['mode'], '端口:', config.server['port'])
 PY
 ```
 
@@ -301,7 +331,7 @@ import json
 from gateway.config import validate
 with open('config.json', encoding='utf-8') as file:
     config = validate(json.load(file))
-print('配置通过，模式:', config['server']['mode'], '端口:', config['server']['port'])
+print('配置通过，模式:', config.server['mode'], '端口:', config.server['port'])
 PY
 SH
 ```
@@ -312,7 +342,7 @@ SH
 配置通过，模式: http 端口: 8766
 ```
 
-输出显示当前模式和端口，`websocket` 统一显示为 `ws`。校验范围为 JSON、令牌、上游 URL 和参数范围。
+输出显示当前模式和端口，`websocket` 统一显示为 `ws`。`both` 模式会同时校验两条管线。校验范围为 JSON、令牌、上游 URL 和参数范围。
 
 若提示权限不足，用 `namei -l /opt/esp32-voice-gateway/config.json` 检查路径各层权限。
 
@@ -355,7 +385,7 @@ curl -i http://127.0.0.1:8766/health
 
 - 服务状态为 `active (running)`。
 - 后端只监听 `127.0.0.1:8766`。
-- HTTP 模式的健康响应为 `{"status":"ready"}`；WS 模式另外包含 `transport: websocket` 和 `protocol: 1`。
+- HTTP 模式的健康响应为 `{"status":"ready"}`；WS 模式另外包含 `transport: websocket` 和 `protocol: 1`；`both` 模式包含 `transports: ["http","websocket"]` 和 `protocol: 1`。
 
 ### 7. 接入 Apache HTTPS/WSS
 
@@ -424,7 +454,7 @@ source .venv/bin/activate
 
 两种模式共用下面的录音准备流程。只做健康检查或文字测试时可跳过。
 
-分别验收两种模式时，按第 9 步切换并重启服务，再执行对应模式的测试。
+分别验收两种接口时，可以直接用 `both` 模式，不必切换重启；也可以按第 9 步切换并重启服务，再执行对应模式的测试。
 
 #### 准备真实录音：HTTP / WS 通用
 
@@ -570,6 +600,12 @@ WS 模式（`ws` 或 `websocket`）的健康响应：
 
 ```json
 {"status":"ready","transport":"websocket","protocol":1}
+```
+
+`both` 模式的健康响应：
+
+```json
+{"status":"ready","transports":["http","websocket"],"protocol":1}
 ```
 
 本机和公网应返回当前启用模式的相同响应。
@@ -954,7 +990,7 @@ curl -i http://127.0.0.1:8766/health
 
 上传新代码时保留已填好的 `config.json`。
 
-切换协议时，先填好目标模式的模型设置，再修改 `server.mode` 并重启服务；设备同时改用对应接口 URL。端口保持不变时，Apache 无需修改。
+设备需要在 HTTP 与 WS 之间切换时，使用 `both` 模式：两条管线都填好后重启一次，之后设备切换不再需要改网关。只用一种协议时，先填好目标模式的模型设置，再修改 `server.mode` 并重启服务；设备同时改用对应接口 URL。端口保持不变时，Apache 无需修改。
 
 服务重启会清空内存会话历史。
 
@@ -976,24 +1012,23 @@ curl -i http://127.0.0.1:8766/health
 | WS 音频中断、等待后关闭 | 检查设备 ACK、网络、上游报错与服务日志 |
 | 健康正常但对话失败 | 检查所选模式的地址、模型、密钥、权限、额度及音色 |
 
-## WS 上游 TTS 故障定位
+## 上游 TTS 故障定位
 
-`TTS rejected the request` 表示上游返回非零 `base_resp.status_code` 或 `task_failed` 事件。服务日志的 `details` 保留以下诊断字段：
+`TTS rejected the request` 表示上游拒绝了请求：SenseAudio 返回非零 `base_resp.status_code` 或 `task_failed`（WS 与 HTTP 都检查），DeepSeek WS 的 `finish.code` 不是 `success`。上游返回非 2xx 时为 `UPSTREAM_HTTP`。服务日志的 `details` 保留以下诊断字段：
 
 | 字段 | 用途 |
 | --- | --- |
 | `provider`、`event`、`status_code` | 上游阶段、事件和数值错误码 |
+| `status`、`code` | HTTP 状态码及上游错误体中的错误码（如 DeepSeek 的 `invalid_input`） |
 | `trace_id`、`request_id` | 上游提供且符合长度及字符限制的追踪编号 |
-| `tts_phase` | 连接、启动或音频生成阶段 |
-| `text_chunks_sent`、`text_chars_sent` | 已发送文本片段数和字符数 |
-| `blank_chunks_skipped` | 已过滤的纯空白文本片段数 |
-| `audio_bytes_received`、`finish_sent` | 已收到上游音频的字节数及结束事件是否已发送 |
+| `tts_text_chunks`、`tts_text_chars` | 已送入 TTS 的文本片段数和字符数 |
+| `tts_audio_bytes` | 已收到上游音频的字节数 |
 
-这些诊断字段只写入服务端脱敏日志，设备仍接收固定错误码与简短消息。上游 `status_msg`、响应正文、对话文本和音频内容不写入上述诊断。
+这些诊断字段只写入服务端脱敏日志，设备仍接收固定错误码与简短消息。上游 `status_msg`、错误消息、响应正文、对话文本和音频内容不写入上述诊断。
 
-`sent_bytes` 和 `ack_bytes` 是网关到设备的计数；`audio_bytes_received` 是上游到网关的计数。发送窗口满时，网关仍在有界缓存内继续读取上游音频，因此未确认字节数接近窗口上限不等于 ACK 故障。结合错误类别判断是上游拒绝、播放确认超时还是其他异常。
+`sent_bytes` 和 `ack_bytes` 是网关到设备的计数；`tts_audio_bytes` 是上游到网关的计数。发送窗口满时，网关仍在有界缓存内继续读取上游音频，因此未确认字节数接近窗口上限不等于 ACK 故障。结合错误类别判断是上游拒绝、播放确认超时还是其他异常。
 
-TTS 发送器过滤纯空白文本片段。上游失败时保留异常组中的原始错误类别，关闭设备连接、释放轮次，不提交失败轮次的历史，也不自动重放已部分输出的回答；设备重连后可发起新轮次。
+管线过滤纯空白文本片段。上游失败时保留原始错误类别，关闭设备连接、释放轮次，不提交失败轮次的历史，也不自动重放已部分输出的回答；设备重连后可发起新轮次。
 
 排查时记录 `status_code` 与追踪编号，按实际上游服务的错误定义进一步处理。不能仅凭 `TTS rejected the request` 判断限流、配额或内容问题。
 
@@ -1012,8 +1047,11 @@ pip install -r requirements-dev.txt
 python -m pytest tests -q
 ```
 
-测试使用模拟上游，覆盖 HTTP 请求和响应、历史、限流、失败清理、模式选择、WS 流控和断线回收，以及上游 ASR 分段更新、PCM 拼接和两种 HTTP TTS 格式。
+测试使用模拟上游，不调用真实模型，覆盖：
 
-测试不调用真实模型。
+- 配置：模式选择、各适配器的字段与取值范围、密钥继承、明文传输限制。
+- 音频与管线：流式 WAV 头、立体声下混、分句、回复截断、空白片段过滤、设备阻塞时继续读取上游。
+- HTTP / WS v1 接口：历史、限流、失败清理、流控、取消、断线回收、部分音频输出后的失败与重连。
+- 上游协议：按 DeepSeek 与 SenseAudio 官方文档构造的请求格式、PCM 拼接、`base_resp` 与 `finish.code` 错误、诊断脱敏。
 
-WS 回归还覆盖纯空白 TTS 片段过滤、上游拒绝诊断与脱敏、部分音频输出后的失败清理和重连，以及设备 ACK 窗口满时继续读取上游。
+模拟上游无法发现真实服务的行为差异。修改 provider 后，应按第 8 节用真实密钥完成一次文字和语音测试。

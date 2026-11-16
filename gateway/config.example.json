@@ -29,7 +29,7 @@
           "endpoint_url": "https://api.senseaudio.cn/v1/audio/transcriptions",
           "timeout_seconds": 60,
           "options": {
-            "model": "YOUR_HTTP_STT_MODEL",
+            "model": "senseaudio-asr-1.5-260319",
             "language": "zh"
           }
         },
@@ -38,7 +38,7 @@
           "endpoint_url": "wss://api.senseaudio.cn/ws/v1/audio/transcriptions",
           "timeout_seconds": 60,
           "options": {
-            "model": "YOUR_WS_STT_MODEL"
+            "model": "senseaudio-asr-deepthink-1.5-260319"
           }
         }
       },
@@ -48,8 +48,8 @@
           "endpoint_url": "https://api.senseaudio.cn/v1/t2a_v2",
           "timeout_seconds": 60,
           "options": {
-            "model": "YOUR_HTTP_TTS_MODEL",
-            "voice_id": "YOUR_HTTP_VOICE_ID",
+            "model": "sensenova-tts-2.0",
+            "voice_id": "YOUR_VOICE_ID",
             "sample_rate": 32000
           }
         },
@@ -58,8 +58,8 @@
           "endpoint_url": "wss://api.senseaudio.cn/ws/v1/t2a_v2",
           "timeout_seconds": 60,
           "options": {
-            "model": "YOUR_WS_TTS_MODEL",
-            "voice_id": "YOUR_WS_VOICE_ID",
+            "model": "sensenova-tts-2.0",
+            "voice_id": "YOUR_VOICE_ID",
             "sample_rate": 32000
           }
         }
@@ -86,8 +86,7 @@
           "endpoint_url": "https://api.deepseek.com/v1/tools/tts",
           "timeout_seconds": 60,
           "options": {
-            "voice_id": "stella",
-            "format": "wav"
+            "voice_id": "stella"
           }
         },
         "ws": {
@@ -95,9 +94,7 @@
           "endpoint_url": "wss://api.deepseek.com/v1/tools/tts",
           "timeout_seconds": 60,
           "options": {
-            "voice_id": "stella",
-            "format": "pcm",
-            "sample_rate": 24000
+            "voice_id": "stella"
           }
         }
       }
