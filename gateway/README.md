@@ -41,6 +41,7 @@ gateway/
 │   ├── test_http.py                    # HTTP 接口与运行时
 │   ├── test_ws.py                      # WS 接口与流控
 │   ├── test_modes.py                   # http / ws / both 模式
+│   ├── test_upstream_ws.py             # 上游 WebSocket 握手、断开、超时
 │   └── test_providers.py               # 上游协议格式
 ├── deploy/
 │   ├── apache.conf.example             # Apache 反向代理配置
@@ -1012,7 +1013,21 @@ curl -i http://127.0.0.1:8766/health
 | WS 音频中断、等待后关闭 | 检查设备 ACK、网络、上游报错与服务日志 |
 | 健康正常但对话失败 | 检查所选模式的地址、模型、密钥、权限、额度及音色 |
 
-## 上游 TTS 故障定位
+## 上游故障定位
+
+上游错误会标明阶段（`STT`、`LLM`、`TTS`），设备收到的 `error` 与服务日志一致：
+
+| `code` | 设备消息示例 | 含义 |
+| --- | --- | --- |
+| `UPSTREAM_HTTP` | `TTS returned HTTP 404` | HTTP 请求或 WebSocket 握手返回非 2xx。404 多为地址错误或上游服务下线，401/403 多为密钥或权限问题 |
+| `UPSTREAM_FAILED` | `STT is unavailable` | 连不上上游：DNS、TLS、端口或网络故障 |
+| `UPSTREAM_CLOSED` | `TTS closed the connection` | 上游在结束事件前关闭了 WebSocket，日志含 `close_code` |
+| `UPSTREAM_TIMEOUT` | `TTS timed out` | 上游在阶段的 `timeout_seconds` 内没有响应 |
+| `PROVIDER_REJECTED` | `TTS rejected the request` | 上游返回业务错误，见下文 |
+
+设备只收到 `Voice service unavailable` 时，说明是未归类的异常，查看服务日志中的 `details`。
+
+### TTS 业务错误
 
 `TTS rejected the request` 表示上游拒绝了请求：SenseAudio 返回非零 `base_resp.status_code` 或 `task_failed`（WS 与 HTTP 都检查），DeepSeek WS 的 `finish.code` 不是 `success`。上游返回非 2xx 时为 `UPSTREAM_HTTP`。服务日志的 `details` 保留以下诊断字段：
 

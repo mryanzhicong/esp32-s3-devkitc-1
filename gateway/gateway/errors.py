@@ -26,17 +26,24 @@ def identity(headers, token: str) -> str:
     return identifier
 
 
+GENERIC_FAILURE = "Voice service unavailable"
+
+
 def public_error(exc: BaseException) -> GatewayError:
+    """The one error a device sees: the most specific one inside exc."""
     if isinstance(exc, GatewayError):
         return exc
     if isinstance(exc, BaseExceptionGroup):
-        for child in exc.exceptions:
-            result = public_error(child)
+        found = [public_error(child) for child in exc.exceptions]
+        for result in found:
             if result.code != "UPSTREAM_FAILED":
+                return result
+        for result in found:
+            if str(result) != GENERIC_FAILURE:  # e.g. "TTS is unavailable"
                 return result
     if isinstance(exc, TimeoutError):
         return GatewayError("TIMEOUT", "Voice turn timed out", 504)
-    return GatewayError("UPSTREAM_FAILED", "Voice service unavailable")
+    return GatewayError("UPSTREAM_FAILED", GENERIC_FAILURE)
 
 
 def leaves(exc: BaseException):

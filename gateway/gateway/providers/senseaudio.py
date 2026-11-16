@@ -74,7 +74,7 @@ class StreamingASR(base.STT):
         for key in ("vad_setting", "transcription_setting"):
             if getattr(config, key) is not None:
                 start[key] = getattr(config, key)
-        async with base.ws_connect(config.endpoint_url, base.bearer(config.api_key)) as ws:
+        async with base.upstream(config.endpoint_url, base.bearer(config.api_key), "STT") as ws:
             await expect(ws, "connected_success", "STT", seconds)
             await ws.send(json.dumps(start, ensure_ascii=False))
             await expect(ws, "task_started", "STT", seconds)
@@ -190,7 +190,7 @@ class StreamingTTS(base.TTS):
         config, seconds = self.config, self.config.timeout_seconds
         pcm = base.PcmStream(config.sample_rate, output)
         headers = {**base.bearer(config.api_key), "Content-Type": "application/json"}
-        async with base.ws_connect(config.endpoint_url, headers) as ws:
+        async with base.upstream(config.endpoint_url, headers, "TTS") as ws:
             await expect(ws, "connected_success", "TTS", seconds)
             await ws.send(json.dumps({"event": "task_start", **task_settings(config)}, ensure_ascii=False))
             await expect(ws, "task_started", "TTS", seconds)

@@ -62,7 +62,7 @@ class StreamingTTS(base.TTS):
     async def synthesize(self, text, output):
         seconds = self.config.timeout_seconds
         pcm = base.PcmStream(TTS_RATE, output)
-        async with base.ws_connect(self.url(), base.bearer(self.config.api_key)) as ws:
+        async with base.upstream(self.url(), base.bearer(self.config.api_key), "TTS") as ws:
             finish_sent = False
 
             async def send():
@@ -74,7 +74,7 @@ class StreamingTTS(base.TTS):
 
             async def receive():
                 while True:
-                    raw = await base.recv(ws, seconds)
+                    raw = await ws.recv(seconds)
                     if isinstance(raw, bytes):
                         await pcm.feed(raw)
                         continue

@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus, InvalidURI
 
 from ..errors import GatewayError
 
@@ -209,16 +210,65 @@ def decode_json(data, label: str) -> dict:
 # WebSocket helpers ----------------------------------------------------------
 
 def ws_connect(url: str, headers: dict):
+    """Raw connection; adapters use ``upstream`` for labelled errors."""
     return connect(url, additional_headers=headers, open_timeout=15, close_timeout=3,
                    max_size=2 * 1024 * 1024, max_queue=4, compression=None, proxy=None)
 
 
-async def recv(ws, seconds: float):
-    # asyncio.timeout, not wait_for: on Python 3.11 wait_for can swallow a
-    # cancellation that races with completion and hang a TaskGroup.
-    async with asyncio.timeout(seconds):
-        return await ws.recv()
+def closed(label: str, exc: ConnectionClosed) -> GatewayError:
+    diagnostics = {"provider": label}
+    if exc.rcvd is not None:
+        diagnostics["close_code"] = exc.rcvd.code
+    return GatewayError("UPSTREAM_CLOSED", f"{label} closed the connection", diagnostics=diagnostics)
 
 
-async def recv_json(ws, label: str, seconds: float) -> dict:
-    return decode_json(await recv(ws, seconds), label)
+class Upstream:
+    """An open provider WebSocket whose failures name the stage."""
+
+    def __init__(self, ws, label: str):
+        self.ws, self.label = ws, label
+
+    async def send(self, data):
+        try:
+            await self.ws.send(data)
+        except ConnectionClosed as exc:
+            raise closed(self.label, exc) from exc
+
+    async def recv(self, seconds: float):
+        # asyncio.timeout, not wait_for: on Python 3.11 wait_for can swallow a
+        # cancellation that races with completion and hang a TaskGroup.
+        try:
+            async with asyncio.timeout(seconds):
+                return await self.ws.recv()
+        except ConnectionClosed as exc:
+            raise closed(self.label, exc) from exc
+        except TimeoutError as exc:
+            raise GatewayError("UPSTREAM_TIMEOUT", f"{self.label} timed out", 504,
+                               diagnostics={"provider": self.label}) from exc
+
+
+@asynccontextmanager
+async def upstream(url: str, headers: dict, label: str):
+    """Connect to a provider WebSocket, mapping handshake failures to errors
+    such as ``TTS returned HTTP 404`` instead of a generic upstream failure."""
+    context = ws_connect(url, headers)
+    try:
+        connection = await context.__aenter__()
+    except InvalidStatus as exc:
+        status = exc.response.status_code
+        raise GatewayError("UPSTREAM_HTTP", f"{label} returned HTTP {status}",
+                           diagnostics={"provider": label, "status": status}) from exc
+    except (OSError, InvalidHandshake, InvalidURI, TimeoutError) as exc:
+        raise GatewayError("UPSTREAM_FAILED", f"{label} is unavailable",
+                           diagnostics={"provider": label}) from exc
+    try:
+        yield Upstream(connection, label)
+    except BaseException as exc:
+        if not await context.__aexit__(type(exc), exc, exc.__traceback__):
+            raise
+    else:
+        await context.__aexit__(None, None, None)
+
+
+async def recv_json(ws: Upstream, label: str, seconds: float) -> dict:
+    return decode_json(await ws.recv(seconds), label)
