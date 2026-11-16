@@ -9,7 +9,7 @@
 | 接线、装配和固定 | [接线与电源](docs/wiring.md)、[装配](docs/assembly.md)、[机械尺寸](docs/mechanical.md)、[引脚表](docs/pinmap.csv) |
 | 配置、编译与烧录 | [便携版固件说明](firmware/README.md) |
 | 上电、联调和验证 | [首次上电](docs/bring-up.md)、[整机验收](docs/acceptance.md) |
-| 部署语音服务 | [共用网关](../../gateway/README.md) |
+| 部署语音服务 | [共用网关](../voice-gateway/README.md) |
 
 便携版固件已按本版引脚、240 × 240 TFT 和两个独立按键配置。屏幕方向、按键和音频还需实物验收。
 

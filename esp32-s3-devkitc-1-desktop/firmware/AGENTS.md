@@ -5,7 +5,7 @@
 - [开发与适配规则](docs/development.md)
 - [运行设计与任务预算](docs/architecture.md)
 - [构建与配置](README.md)
-- [文档归属与维护](../../../README.md#文档维护)
+- [文档归属与维护](../../README.md#文档维护)
 
 按现有职责目录放置代码，保持 `app_main.cpp` 负责启动和调度。
 

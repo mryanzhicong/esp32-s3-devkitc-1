@@ -3,7 +3,7 @@
 目标板为 ESP32-S3-DevKitC-1 v1.1（N32R16V），配套 2026-11-15 版载板。使用 ESP-IDF 6.1，引脚以[接线与电源](../docs/wiring.md)为准。
 
 1. 复制 `config.h.example` 为 `config.h`，填写 `HTTP_URL`（HTTPS）、`WS_URL`（WSS）和共用的 `DEVICE_TOKEN`。旧配置请把 `URL` 按协议移到对应字段。默认选 WSS，刷入后可在「设备设置 → 声音与语音 → AI 网关协议」切换，成功后立即生效并保存。只配置 HTTPS 时，在管理页选择 HTTP。
-2. 在本目录运行 `idf.py build`。确认对应的 COM 端口后，运行 `idf.py -p COM端口 flash` 烧录，再用 `idf.py -p COM端口 monitor --no-reset` 查看日志。
+2. 从仓库根目录进入 `esp32-s3-devkitc-1-portable/firmware`，运行 `idf.py build`。如果迁移时一同移动了旧的 `build/`，先清理该生成目录，再重新构建。确认对应的 COM 端口后，运行 `idf.py -p COM端口 flash` 烧录，再用 `idf.py -p COM端口 monitor --no-reset` 查看日志。
 3. 扫描主屏二维码加入 `ESP32-Portable`，打开设备管理页，默认地址为 `http://10.10.10.10`。热点密码默认每次开机随机生成。网页「设备热点」可修改地址和设置固定密码或恢复随机密码，保存后重启生效。
 4. 在网页选择上游 Wi-Fi 并连接。设备保留热点，同时通过路由器访问网关。网页可查看设备状态、调整背光超时、音量和其他设置。
 

@@ -10,7 +10,7 @@
 | 配置、编译与烧录 | [固件说明](firmware/README.md) |
 | 操作与开发 | [使用说明](firmware/docs/usage.md)、[运行设计](firmware/docs/architecture.md)、[开发规则](firmware/docs/development.md) |
 | 上电、联调和验证 | [联调流程](docs/bring-up.md)、[整机验收](docs/acceptance.md)、[历史实测](docs/history/v1.0/README.md) |
-| 部署语音服务 | [共用网关](../../gateway/README.md) |
+| 部署语音服务 | [共用网关](../voice-gateway/README.md) |
 
 ## 硬件概览
 

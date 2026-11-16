@@ -4,7 +4,7 @@
 
 ## 语音模式
 
-语音网关位于仓库的 `gateway/`，部署和接口见[网关说明](../../../../gateway/README.md)。
+语音网关位于仓库的 `voice-gateway/`，部署和接口见[网关说明](../../../voice-gateway/README.md)。
 
 网关通过 `server.mode` 选择 HTTP 或 WebSocket。设备配置对应的 URL：
 

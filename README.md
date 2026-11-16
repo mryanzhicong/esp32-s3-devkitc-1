@@ -2,36 +2,36 @@
 
 仓库保存 ESP32-S3 设备的硬件设计、固件和实测资料，以及共用的服务器语音网关。
 
-- [桌面版载板](boards/desktop/README.md)提供硬件工程、生产资料、构建和验收入口。
-- [便携版载板](boards/portable/README.md)是便携版的资料入口。
-- [语音网关](gateway/README.md)提供服务端配置、部署、HTTP/WS 接口和测试。
+- [桌面版载板](esp32-s3-devkitc-1-desktop/README.md)提供硬件工程、生产资料、构建和验收入口。
+- [便携版载板](esp32-s3-devkitc-1-portable/README.md)是便携版的资料入口。
+- [语音网关](voice-gateway/README.md)提供服务端配置、部署、HTTP/WS 接口和测试。
 
 ## 成品实拍
 
-![桌面版装配运行实拍](boards/desktop/docs/images/assembly_v1.0_front.jpg)
+![桌面版装配运行实拍](esp32-s3-devkitc-1-desktop/docs/images/assembly_v1.0_front.jpg)
 
 ## PCB 预览
 
 | 板型 | 顶面 | 底面 |
 | --- | --- | --- |
-| 桌面版 | ![桌面版 PCB 顶面](boards/desktop/docs/images/pcb_v1.0_top.png) | ![桌面版 PCB 底面](boards/desktop/docs/images/pcb_v1.0_bottom.png) |
-| 便携版 | ![便携版 PCB 顶面](boards/portable/docs/images/top.png) | ![便携版 PCB 底面](boards/portable/docs/images/bottom.png) |
+| 桌面版 | ![桌面版 PCB 顶面](esp32-s3-devkitc-1-desktop/docs/images/pcb_v1.0_top.png) | ![桌面版 PCB 底面](esp32-s3-devkitc-1-desktop/docs/images/pcb_v1.0_bottom.png) |
+| 便携版 | ![便携版 PCB 顶面](esp32-s3-devkitc-1-portable/docs/images/top.png) | ![便携版 PCB 底面](esp32-s3-devkitc-1-portable/docs/images/bottom.png) |
 
 ## 目录结构
 
 ```text
-boards/
-├── desktop/
+.
+├── esp32-s3-devkitc-1-desktop/
 │   ├── README.md      # 桌面版说明
 │   ├── hardware/      # EDA 工程与生产资料
 │   ├── firmware/      # ESP-IDF 工程
 │   └── docs/          # 接线、装配、联调、验收和图片
-└── portable/
-    ├── README.md      # 便携版说明
-    ├── hardware/      # EDA 工程与生产资料
-    ├── firmware/      # ESP-IDF 工程
-    └── docs/          # 接线、装配、联调、验收和图片
-gateway/               # 共用语音网关
+├── esp32-s3-devkitc-1-portable/
+│   ├── README.md      # 便携版说明
+│   ├── hardware/      # EDA 工程与生产资料
+│   ├── firmware/      # ESP-IDF 工程
+│   └── docs/          # 接线、装配、联调、验收和图片
+└── voice-gateway/     # 共用语音网关
 ```
 
 ## 文档维护

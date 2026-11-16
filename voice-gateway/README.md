@@ -139,7 +139,7 @@ Base64 响应头使用 UTF-8 文本编码。用 GET 访问两个 POST 接口会�
 
 | 部署项 | 本文取值 |
 | --- | --- |
-| 项目目录 | `/opt/esp32-voice-gateway` |
+| 项目目录 | `/opt/voice-gateway` |
 | 服务账户 | `voicegw` |
 | systemd 服务 | `voice-gateway.service` |
 | 后端端口 | `8766` |
@@ -175,14 +175,14 @@ ss -ltnp 'sport = :8766'
 ```sh
 getent group voicegw >/dev/null || groupadd --system voicegw
 id voicegw >/dev/null 2>&1 || useradd --system --gid voicegw \
-  --home-dir /opt/esp32-voice-gateway --no-create-home \
+  --home-dir /opt/voice-gateway --no-create-home \
   --shell /sbin/nologin voicegw
-install -d -o root -g voicegw -m 0750 /opt/esp32-voice-gateway
+install -d -o root -g voicegw -m 0750 /opt/voice-gateway
 ```
 
 `nologin` 若位于 `/usr/sbin/nologin`，创建账户时使用本机实际路径。
 
-通过 SFTP/SCP 将项目上传到 `/opt/esp32-voice-gateway`。该目录应直接包含 `server.py`，不要多嵌套一层同名目录。
+通过 SFTP/SCP 将项目上传到 `/opt/voice-gateway`。该目录应直接包含 `server.py`，不要多嵌套一层同名目录。
 
 上传范围：
 
@@ -191,7 +191,7 @@ install -d -o root -g voicegw -m 0750 /opt/esp32-voice-gateway
 - 不上传：`bak/`、本地依赖、缓存和虚拟环境。
 
 ```sh
-cd /opt/esp32-voice-gateway
+cd /opt/voice-gateway
 ls -l server.py requirements.txt config.example.json
 ls -l gateway/app.py deploy/voice-gateway.service.example
 ```
@@ -201,7 +201,7 @@ ls -l gateway/app.py deploy/voice-gateway.service.example
 使用确认过版本的解释器创建服务器自己的虚拟环境：
 
 ```sh
-cd /opt/esp32-voice-gateway
+cd /opt/voice-gateway
 python3 -m venv .venv
 source .venv/bin/activate
 python --version
@@ -216,7 +216,7 @@ pip check
 
 后续交互命令均在已激活的虚拟环境中执行。
 
-重新登录或新开终端后，先执行 `cd /opt/esp32-voice-gateway` 和 `source .venv/bin/activate`。
+重新登录或新开终端后，先执行 `cd /opt/voice-gateway` 和 `source .venv/bin/activate`。
 
 结束时可执行 `deactivate`。
 
@@ -227,7 +227,7 @@ systemd 独立启动进程，服务单元中的 `ExecStart` 使用虚拟环境�
 仅首次创建配置，已有 `config.json` 时继续编辑它：
 
 ```sh
-cd /opt/esp32-voice-gateway
+cd /opt/voice-gateway
 umask 077
 test -e config.json || cp config.example.json config.json
 python -c 'import secrets; print(secrets.token_urlsafe(32))'
@@ -320,10 +320,10 @@ PY
 程序由 root 管理，服务账户只需读取和执行：
 
 ```sh
-cd /opt/esp32-voice-gateway
-chown -R root:voicegw /opt/esp32-voice-gateway
-chmod -R u+rwX,g+rX,o-rwx /opt/esp32-voice-gateway
-chmod 0750 /opt/esp32-voice-gateway
+cd /opt/voice-gateway
+chown -R root:voicegw /opt/voice-gateway
+chmod -R u+rwX,g+rX,o-rwx /opt/voice-gateway
+chmod 0750 /opt/voice-gateway
 chmod 0640 config.json
 runuser -u voicegw -- bash <<'SH'
 source .venv/bin/activate
@@ -345,7 +345,7 @@ SH
 
 输出显示当前模式和端口，`websocket` 统一显示为 `ws`。`both` 模式会同时校验两条管线。校验范围为 JSON、令牌、上游 URL 和参数范围。
 
-若提示权限不足，用 `namei -l /opt/esp32-voice-gateway/config.json` 检查路径各层权限。
+若提示权限不足，用 `namei -l /opt/voice-gateway/config.json` 检查路径各层权限。
 
 虚拟环境中的解释器需要执行权限，不应对全部文件统一设置 `0640`。
 
@@ -438,7 +438,7 @@ curl -i https://voice.example.com/health
 先进入项目目录并激活虚拟环境：
 
 ```sh
-cd /opt/esp32-voice-gateway
+cd /opt/voice-gateway
 source .venv/bin/activate
 ```
 
@@ -484,7 +484,7 @@ SSH 地址、账户和端口按实际登录方式填写。也可通过 SFTP 上�
 **第三步，回到服务器终端，确认上传成功。**
 
 ```sh
-cd /opt/esp32-voice-gateway
+cd /opt/voice-gateway
 source .venv/bin/activate
 ```
 
@@ -578,7 +578,7 @@ WAV: 1 声道, 16 位, 16000 Hz, 时长: 7.52 秒
 #### 8.1 服务与代理检查：不调用模型
 
 ```sh
-cd /opt/esp32-voice-gateway
+cd /opt/voice-gateway
 systemctl is-active voice-gateway.service
 curl --fail-with-body -sS http://127.0.0.1:8766/health; echo
 curl --fail-with-body -sS https://voice.example.com/health; echo

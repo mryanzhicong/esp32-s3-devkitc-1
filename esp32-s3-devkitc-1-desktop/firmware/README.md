@@ -15,7 +15,7 @@
 在已激活 ESP-IDF 6.1 环境的终端中，从仓库根目录进入桌面版固件工程：
 
 ```sh
-cd boards/desktop/firmware
+cd esp32-s3-devkitc-1-desktop/firmware
 idf.py build
 idf.py -p COM3 flash monitor
 ```
