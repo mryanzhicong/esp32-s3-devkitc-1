@@ -28,6 +28,8 @@ TFT 模块丝印的 SCL、SDA 分别对应 SPI 的 SCK、MOSI。MAX98357A 的 GA
 | MAX98357A | LRC 21，BCLK 47，DIN 48，SD 39 |
 | 开关 | SW1 4，SW2 5 |
 
+SW1 控制亮灭屏，SW2 控制语音。固件为两个输入启用上拉，按下时接地。
+
 RTC 和 SHT41 使用独立的 I²C 总线，各自上拉到 3.3 V。上拉由模块或外部电路提供。
 
 ## 供电

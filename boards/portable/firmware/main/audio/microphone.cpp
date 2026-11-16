@@ -93,6 +93,7 @@ bool Microphone::begin() {
   i2s_std_slot_config_t slot=I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT,I2S_SLOT_MODE_STEREO);
   cfg.clk_cfg=clock;
   cfg.slot_cfg=slot;
+  cfg.gpio_cfg.mclk=I2S_GPIO_UNUSED;
   cfg.gpio_cfg.bclk=static_cast<gpio_num_t>(BoardPins::MIC_BCLK);
   cfg.gpio_cfg.ws=static_cast<gpio_num_t>(BoardPins::MIC_WS);
   cfg.gpio_cfg.dout=I2S_GPIO_UNUSED;

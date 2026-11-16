@@ -1,4 +1,4 @@
-{"type":"DOCHEAD"}||{"docType":"SCH","client":"d5f50b20c541f769","uuid":"c832b39e228f7228","updateTime":1794226064052,"version":"1794226064052","editVersion":"4.1.78","user":{}}|
+{"type":"DOCHEAD"}||{"docType":"SCH","client":"2ea22bd2ffdf1ed6","uuid":"c832b39e228f7228","updateTime":1794226064052,"version":"1794226064052","editVersion":"4.1.78","user":{}}|
 {"type":"META","ticket":2,"id":"META"}||{"title":"Schematic1","source":"","board":"f5b6952a6158a795","zIndex":null}|
 {"type":"RULE","ticket":5247,"id":"[\"RULE\",\"TRACK\",\"copperThickness1oz\"]"}||{"ruleState":"DEFAULT","ruleContext":{"unit":"mm","track":{"isOpen":true,"content":[{"layerId":1,"stroDef":0.254,"stroMax":2.54,"stroMin":0.127}]}}}|
 {"type":"RULE","ticket":5248,"id":"[\"RULE\",\"TRACK\",\"copperThickness2oz\"]"}||{"ruleState":"NORMAL","ruleContext":{"unit":"mm","track":{"isOpen":true,"content":[{"layerId":1,"stroDef":0.254,"stroMax":2.54,"stroMin":0.203}]}}}

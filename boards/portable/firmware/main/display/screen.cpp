@@ -11,20 +11,29 @@
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include <algorithm>
 #include <stdio.h>
 // ---------- TFT 驱动与整屏画布 ----------
 namespace {
 constexpr int kStripRows = 16;
 GFXcanvas16 frame(AppSettings::DISPLAY_WIDTH, AppSettings::DISPLAY_HEIGHT);
-esp_lcd_panel_handle_t panel = nullptr;
 esp_lcd_panel_io_handle_t io = nullptr;
+esp_lcd_panel_handle_t panel = nullptr;
 bool busReady = false;
 bool faulted = false;
 SemaphoreHandle_t transferDone = nullptr;
 uint16_t *strip = nullptr;
 bool initialized = false;
 bool rotated = false;
+
+esp_err_t setPanelRotation(bool rotated180) {
+  const bool mirrored = !rotated180;
+  const esp_err_t error = esp_lcd_panel_mirror(panel, mirrored, mirrored);
+  if (error != ESP_OK) return error;
+  return esp_lcd_panel_set_gap(panel, 0, mirrored ? AppSettings::DISPLAY_MIRRORED_Y_GAP : 0);
+}
+
 bool IRAM_ATTR onColorDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *ctx) {
   BaseType_t wake = pdFALSE;
   xSemaphoreGiveFromISR(static_cast<SemaphoreHandle_t>(ctx), &wake);
@@ -71,18 +80,16 @@ bool DisplayDriver::begin() {
   ioConfig.user_ctx = transferDone;
   ioConfig.lcd_cmd_bits = 8;
   ioConfig.lcd_param_bits = 8;
+  ioConfig.cs_ena_pretrans = 1;
+  ioConfig.cs_ena_posttrans = 1;
   if (esp_lcd_new_panel_io_spi(SPI2_HOST, &ioConfig, &io) != ESP_OK) return failed();
-  esp_lcd_panel_dev_config_t dev{};
-  dev.reset_gpio_num = static_cast<gpio_num_t>(BoardPins::TFT_RESET);
-  dev.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
-  dev.data_endian = LCD_RGB_DATA_ENDIAN_LITTLE;
-  dev.bits_per_pixel = 16;
-  if (esp_lcd_new_panel_st7789(io, &dev, &panel) != ESP_OK) return failed();
-  if (esp_lcd_panel_reset(panel) != ESP_OK || esp_lcd_panel_init(panel) != ESP_OK) return failed();
-  // Match the previous physical panel orientation and inversion.
-  if (esp_lcd_panel_swap_xy(panel, true) != ESP_OK ||
-      esp_lcd_panel_set_gap(panel, AppSettings::DISPLAY_X_GAP, AppSettings::DISPLAY_Y_GAP) != ESP_OK ||
-      esp_lcd_panel_mirror(panel, true, true) != ESP_OK ||
+  esp_lcd_panel_dev_config_t panelConfig{};
+  panelConfig.reset_gpio_num = static_cast<gpio_num_t>(BoardPins::TFT_RESET);
+  panelConfig.rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB;
+  panelConfig.bits_per_pixel = 16;
+  if (esp_lcd_new_panel_st7789(io, &panelConfig, &panel) != ESP_OK ||
+      esp_lcd_panel_reset(panel) != ESP_OK || esp_lcd_panel_init(panel) != ESP_OK ||
+      setPanelRotation(rotated) != ESP_OK ||
       esp_lcd_panel_invert_color(panel, true) != ESP_OK ||
       esp_lcd_panel_disp_on_off(panel, true) != ESP_OK) return failed();
   initialized = true;
@@ -103,12 +110,7 @@ void DisplayDriver::setAwake(bool awake) {
 bool DisplayDriver::setRotation(bool rotated180) {
   if (!ready()) return false;
   if (rotated == rotated180) return true;
-  // Both axes are mirrored in the default upright orientation. Switching
-  // both mirrors rotates the panel 180 degrees without changing canvas size.
-  if (esp_lcd_panel_mirror(panel, !rotated180, !rotated180) != ESP_OK)
-    return false;
-  if (esp_lcd_panel_set_gap(panel, AppSettings::DISPLAY_X_GAP,
-                            AppSettings::DISPLAY_Y_GAP + (rotated180 ? 1 : 0)) != ESP_OK) return false;
+  if (setPanelRotation(rotated180) != ESP_OK) return false;
   rotated = rotated180;
   return true;
 }
@@ -120,9 +122,9 @@ void DisplayDriver::present() {
     const uint16_t rows = std::min<uint16_t>(kStripRows, height - first);
     const uint16_t *source = frame.getBuffer() + size_t(first) * AppSettings::DISPLAY_WIDTH;
     for (size_t i = 0; i < size_t(rows) * AppSettings::DISPLAY_WIDTH; ++i)
-      strip[i] = source[i];
+      strip[i] = __builtin_bswap16(source[i]);  // RGB565 high byte first on SPI.
     if (esp_lcd_panel_draw_bitmap(panel, 0, first, AppSettings::DISPLAY_WIDTH,
-                                  first + rows, strip) != ESP_OK ||
+                                   first + rows, strip) != ESP_OK ||
         xSemaphoreTake(transferDone, pdMS_TO_TICKS(1000)) != pdTRUE) {
       // Keep DMA storage alive if a transfer is still in flight. Disabling
       // rendering lets networking and controls continue until a restart.

@@ -1,5 +1,6 @@
 #include "diagnostics/logging.h"
 #include "app/controller.h"
+#include "app/button.h"
 #include "app/power.h"
 #include "audio/speaker.h"
 #include "board/board_config.h"
@@ -20,47 +21,58 @@
 #include <string.h>
 
 namespace {
-constexpr auto button = static_cast<gpio_num_t>(BoardPins::BOOT_BUTTON);
+constexpr auto screenPin = static_cast<gpio_num_t>(BoardPins::SCREEN_BUTTON);
+constexpr auto aiPin = static_cast<gpio_num_t>(BoardPins::AI_BUTTON);
 Settings::Values settings;
 ScreenPower power;
+Button screenButton, aiButton;
 bool inputReady = false;
-bool raw = false, held = false, longPress = false, aiPage = false;
-uint32_t changedAt = 0, pressedAt = 0, idleAt = 0;
+bool redraw = true;
+bool aiPage = false;
+uint32_t idleAt = 0;
 bool idle = false;
 bool startedRecording = false;
 
-void input(uint32_t now) {
-  if (!inputReady) return;
-  const bool down = gpio_get_level(button) == 0;
-  if (down != raw) {
-    raw = down;
-    changedAt = now;
-  }
-  if (raw != held && now - changedAt >= 25) {
-    held = raw;
-    if (held) {
-      pressedAt = now;
-      longPress = false;
-      startedRecording = false;
-      aiPage = true;
-      idle = false;
-      power.touch(now);
-    } else if (longPress) {
-      if (startedRecording) VoiceAssistant::finish();
-    } else if (VoiceAssistant::status().stage == VoiceStage::Playing) {
-      VoiceAssistant::cancel();
-    }
-  }
-  if (held && !longPress && now - pressedAt >= 450) {
-    longPress = true;
-    if (!VoiceAssistant::busy()) {
-      VoiceAssistant::start(NetworkServices::connected());
-      startedRecording = VoiceAssistant::status().stage == VoiceStage::Recording;
-    }
+void setScreenAwake(bool awake, uint32_t now) {
+  power.sleeping = !awake;
+  DisplayDriver::setAwake(awake);
+  if (awake) {
+    power.touch(now);
+    redraw = true;
   }
 }
 
-constexpr int qrArea = 64;
+void input(uint32_t now) {
+  if (!inputReady) return;
+  if (screenButton.update(gpio_get_level(screenPin) == 0, now) == Button::Event::Pressed)
+    setScreenAwake(power.sleeping, now);
+
+  switch (aiButton.update(gpio_get_level(aiPin) == 0, now)) {
+    case Button::Event::Pressed:
+      startedRecording = false;
+      break;
+    case Button::Event::Held:
+      aiPage = true;
+      idle = false;
+      setScreenAwake(true, now);
+      if (!VoiceAssistant::busy()) {
+        VoiceAssistant::start(NetworkServices::connected());
+        startedRecording = VoiceAssistant::status().stage == VoiceStage::Recording;
+      }
+      break;
+    case Button::Event::ClickReleased:
+      if (VoiceAssistant::status().stage == VoiceStage::Playing)
+        VoiceAssistant::cancel();
+      break;
+    case Button::Event::HoldReleased:
+      if (startedRecording) VoiceAssistant::finish();
+      break;
+    case Button::Event::None:
+      break;
+  }
+}
+
+constexpr int qrArea = 120;
 constexpr int maxQrSize = 49;
 uint8_t qrModules[maxQrSize][maxQrSize];
 int qrSize = 0;
@@ -101,8 +113,8 @@ void drawHotspotQr(GFXcanvas16 &canvas) {
   if (!qrSize) return;
   const int scale = qrArea / (qrSize + 8);
   const int size = (qrSize + 8) * scale;
-  const int left = 160 - size;
-  const int top = 16 + (qrArea - size) / 2;
+  const int left = (AppSettings::DISPLAY_WIDTH - size) / 2;
+  const int top = 114 + (qrArea - size) / 2;
   canvas.fillRect(left, top, size, size, 0xffff);
   for (int y = 0; y < qrSize; ++y)
     for (int x = 0; x < qrSize; ++x)
@@ -112,45 +124,73 @@ void drawHotspotQr(GFXcanvas16 &canvas) {
 
 void drawWifiStatus(GFXcanvas16 &canvas) {
   const auto wifi = NetworkServices::wifi();
-  char speed[12] = "--";
-  if (wifi.connected && wifi.speedAvailable) {
-    const bool megabytes = wifi.bytesPerSecond >= 1024UL * 1024;
+  constexpr int speedCenterX = AppSettings::DISPLAY_WIDTH - 51;
+  constexpr int iconX = AppSettings::DISPLAY_WIDTH - 18, iconY = 13;
+  constexpr uint16_t active = UiTheme::rgb(223, 239, 241);
+  constexpr uint16_t inactive = UiTheme::rgb(76, 101, 108);
+  char speed[16] = "--";
+  const bool megabytes = wifi.bytesPerSecond >= 1024UL * 1024;
+  if (wifi.speedAvailable) {
     const unsigned divisor = megabytes ? 1024UL * 1024 : 1024;
     const unsigned tenths = static_cast<uint64_t>(wifi.bytesPerSecond) * 10 / divisor;
-    snprintf(speed, sizeof(speed), "%u.%u%s", tenths / 10, tenths % 10,
-             megabytes ? "M/s" : "K/s");
+    snprintf(speed, sizeof(speed), "%u.%u", tenths / 10, tenths % 10);
   }
-  canvas.setTextColor(0xffff);
-  canvas.setCursor(143 - static_cast<int>(strlen(speed)) * 6, 4);
+  canvas.setTextSize(1);
+  canvas.setTextColor(active);
+  canvas.setCursor(speedCenterX - static_cast<int>(strlen(speed)) * 3, 2);
   canvas.print(speed);
-  for (int i = 0; i < 4; ++i) {
-    const int height = 2 + i * 2;
-    canvas.fillRect(145 + i * 4, 12 - height, 2, height,
-                    wifi.connected && wifi.signalBars > i ? 0xffff : UiTheme::rgb(76, 101, 108));
+  canvas.setCursor(speedCenterX - 9, 10);
+  canvas.print(megabytes ? "M/s" : "K/s");
+
+  canvas.drawPixel(iconX, iconY, wifi.signalBars >= 1 ? active : inactive);
+  constexpr int radii[]{3, 6, 9};
+  for (int i = 0; i < 3; ++i) {
+    const uint16_t color = wifi.signalBars >= i + 2 ? active : inactive;
+    for (float angle = 210.0f; angle <= 330.0f; angle += 0.7f) {
+      const float radians = angle * (3.14159265f / 180.0f);
+      canvas.drawPixel(iconX + lroundf(cosf(radians) * radii[i]),
+                       iconY + lroundf(sinf(radians) * radii[i]), color);
+    }
   }
-  if (!wifi.connected) canvas.drawLine(145, 4, 159, 12, 0xffff);
+  if (!wifi.connected) canvas.drawLine(iconX - 8, iconY - 9, iconX + 8, iconY + 1, active);
 }
 
-void drawIndoorScale(GFXcanvas16 &canvas, int top, const char *value,
-                     bool valid, float fraction, uint16_t accent) {
-  constexpr int left = 4, width = 68;
-  const int track = top + 8;
-  canvas.setTextColor(accent);
+void drawIndoorScale(GFXcanvas16 &canvas, int top, const char *title, const char *value,
+                     bool valid, float fraction, uint16_t accent, int minimum, int majorStep) {
+  constexpr int left = 14, width = AppSettings::DISPLAY_WIDTH - 2 * left;
+  constexpr uint16_t text = UiTheme::rgb(231, 246, 248);
+  constexpr uint16_t muted = UiTheme::rgb(157, 188, 197);
+  const int track = top + 18;
+  canvas.setTextSize(2);
+  canvas.setTextColor(muted);
   canvas.setCursor(left, top);
+  canvas.print(title);
+  canvas.setTextColor(text);
+  canvas.setCursor(left + width - static_cast<int>(strlen(value)) * 12, top);
   canvas.print(value);
-  canvas.fillRoundRect(left, track, width, 4, 1, UiTheme::rgb(27, 55, 72));
+  canvas.fillRoundRect(left, track, width, 5, 1, UiTheme::rgb(27, 55, 72));
   if (valid) {
     const int filled = lroundf(clamp_value(fraction, 0.0f, 1.0f) * width);
-    if (filled) canvas.fillRoundRect(left, track, filled, 4, 1, accent);
-    canvas.drawFastVLine(left + clamp_value(filled, 0, width - 1), track - 1, 6, 0xffff);
+    if (filled) canvas.fillRoundRect(left, track, filled, 5, 1, accent);
+    canvas.drawFastVLine(left + clamp_value(filled, 1, width - 2), track - 1, 7, text);
   }
-  for (int tick = 0; tick <= 5; ++tick)
-    canvas.drawFastVLine(left + tick * (width - 1) / 5, track + 5, 2, UiTheme::rgb(157, 188, 197));
+  for (int tick = 0; tick <= 25; ++tick)
+    canvas.drawFastVLine(left + lroundf(tick * width / 25.0f), track + 6,
+                         tick % 5 == 0 ? 3 : 1, muted);
+  canvas.setTextSize(1);
+  canvas.setTextColor(muted);
+  for (int tick = 0; tick <= 5; ++tick) {
+    char label[8];
+    snprintf(label, sizeof(label), "%d", minimum + tick * majorStep);
+    const int x = left + lroundf(tick * width / 5.0f);
+    canvas.setCursor(x - static_cast<int>(strlen(label)) * 3, track + 11);
+    canvas.print(label);
+  }
 }
 
 void draw(const VoiceStatus &voice) {
   auto &canvas = DisplayDriver::canvas();
-  canvas.fillScreen(0);
+  canvas.fillScreen(aiPage ? 0 : UiTheme::rgb(7, 19, 28));
   canvas.setTextColor(0xffff);
   char line[28];
   if (aiPage) {
@@ -158,23 +198,18 @@ void draw(const VoiceStatus &voice) {
   } else {
     const auto clock = NetworkServices::clock();
     const auto indoor = Sensors::reading();
-    canvas.setTextSize(2);
-    canvas.setCursor(4, 2);
-    canvas.print(clock.valid ? clock.time : "--:--:--");
     canvas.setTextSize(1);
-    canvas.setCursor(4, 20);
-    if (clock.valid) canvas.print(clock.date);
-    if (indoor.valid) snprintf(line, sizeof(line), "T %.1f C", indoor.temperature);
-    else snprintf(line, sizeof(line), "T --.- C");
-    drawIndoorScale(canvas, 30, line, indoor.valid, (indoor.temperature + 10.0f) / 50.0f,
-                    UiTheme::rgb(240, 165, 104));
-    if (indoor.valid) snprintf(line, sizeof(line), "RH %.1f%%", indoor.humidity);
-    else snprintf(line, sizeof(line), "RH --.-%%");
-    drawIndoorScale(canvas, 48, line, indoor.valid, indoor.humidity / 100.0f,
-                    UiTheme::rgb(99, 212, 220));
-    canvas.setTextColor(0xffff);
-    canvas.setCursor(0, 70);
-    canvas.print(WifiManager::hotspotAddress());
+    canvas.setTextColor(UiTheme::rgb(223, 239, 241));
+    canvas.setCursor(14, 6);
+    canvas.print(clock.valid ? clock.time : "--:--:--");
+    if (indoor.valid) snprintf(line, sizeof(line), "%.1f C", indoor.temperature);
+    else snprintf(line, sizeof(line), "--.- C");
+    drawIndoorScale(canvas, 26, "TEMP", line, indoor.valid, (indoor.temperature + 10.0f) / 50.0f,
+                    UiTheme::rgb(240, 165, 104), -10, 10);
+    if (indoor.valid) snprintf(line, sizeof(line), "%.1f%%", indoor.humidity);
+    else snprintf(line, sizeof(line), "--.-%%");
+    drawIndoorScale(canvas, 70, "RH", line, indoor.valid, indoor.humidity / 100.0f,
+                    UiTheme::rgb(99, 212, 220), 0, 20);
     drawWifiStatus(canvas);
     drawHotspotQr(canvas);
   }
@@ -185,7 +220,7 @@ void draw(const VoiceStatus &voice) {
 AppController::InitializationStatus AppController::begin() {
   settings = Settings::load();
   gpio_config_t config{};
-  config.pin_bit_mask = 1ULL << BoardPins::BOOT_BUTTON;
+  config.pin_bit_mask = (1ULL << screenPin) | (1ULL << aiPin);
   config.mode = GPIO_MODE_INPUT;
   config.pull_up_en = GPIO_PULLUP_ENABLE;
   inputReady = gpio_config(&config) == ESP_OK;
@@ -208,34 +243,27 @@ void AppController::update() {
   Control::update(settings);
   if (previousTimeout != settings.screenTimeout) {
     power.touch(now);
-    if (power.sleeping) {
-      DisplayDriver::setAwake(true);
-      power.sleeping = false;
-    }
+    if (power.sleeping) setScreenAwake(true, now);
   }
   const auto voice = VoiceAssistant::status();
   if (aiPage) {
-    if (held || VoiceAssistant::busy()) idle = false;
+    if (aiButton.active() || VoiceAssistant::busy()) idle = false;
     else if (!idle) { idle = true; idleAt = now; }
     else if (now - idleAt >= 5000) {
       aiPage = false;
       power.touch(now);
     }
   }
-  const bool sleep = !aiPage && power.shouldSleep(now, settings.screenTimeout);
-  if (sleep) {
-    power.sleeping = true;
-    DisplayDriver::setAwake(false);
-  }
-  if (!DisplayDriver::ready() || (power.sleeping && !aiPage)) return;
+  if (!aiPage && !screenButton.active() && !aiButton.active() &&
+      power.shouldSleep(now, settings.screenTimeout))
+    setScreenAwake(false, now);
+
+  if (!DisplayDriver::ready() || power.sleeping) return;
   static uint32_t lastDraw = 0;
   static bool wasAi = false;
-  if (!power.sleeping && wasAi == aiPage && now - lastDraw < (aiPage ? 100 : 500)) return;
+  if (!redraw && wasAi == aiPage && now - lastDraw < (aiPage ? 100 : 500)) return;
   draw(voice);
-  if (power.sleeping) {
-    power.sleeping = false;
-    DisplayDriver::setAwake(true);
-  }
+  redraw = false;
   lastDraw = now;
   wasAi = aiPage;
 }

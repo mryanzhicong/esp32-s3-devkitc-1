@@ -76,6 +76,7 @@ bool AudioOutput::begin() {
   cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(kDefaultRate);
   cfg.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(
       I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+  cfg.gpio_cfg.mclk = I2S_GPIO_UNUSED;
   cfg.gpio_cfg.bclk = static_cast<gpio_num_t>(BoardPins::AMP_BCLK);
   cfg.gpio_cfg.ws = static_cast<gpio_num_t>(BoardPins::AMP_LRC);
   cfg.gpio_cfg.dout = static_cast<gpio_num_t>(BoardPins::AMP_DIN);

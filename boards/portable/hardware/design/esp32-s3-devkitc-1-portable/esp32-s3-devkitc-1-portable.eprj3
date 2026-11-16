@@ -1,9 +1,9 @@
 {
-  "name": "ESP32-S3-DevKitC-1_copy",
+  "name": "esp32-s3-devkitc-1-portable",
   "owner_uuid": "dde33ef05b9f4b7faaf3bab6902eaa4b",
   "creator_uuid": "dde33ef05b9f4b7faaf3bab6902eaa4b",
-  "created_at": "2026-11-15 17:03:51",
-  "updated_at": "2026-11-15 17:03:51",
+  "created_at": "2026-11-16 18:58:35",
+  "updated_at": "2026-11-16 18:58:35",
   "modifier_uuid": "dde33ef05b9f4b7faaf3bab6902eaa4b",
   "content": "",
   "archive": false,
@@ -53,8 +53,8 @@
         "name": "Schematic1",
         "board": "f5b6952a6158a795",
         "source": "",
-        "version": "1794749577056",
-        "updateTime": 1794749577056
+        "version": "1794226064052",
+        "updateTime": 1794226064052
       }
     },
     "sheets": {
@@ -64,8 +64,8 @@
         "schematic_uuid": "c832b39e228f7228",
         "zIndex": 1,
         "source": "",
-        "version": "1794749577056",
-        "updateTime": 1794749577056
+        "version": "1794826405735",
+        "updateTime": 1794826405735
       }
     },
     "pcbs": {
@@ -73,10 +73,11 @@
         "uuid": "62da6a47e183ea49",
         "title": "PCB1",
         "board": "f5b6952a6158a795",
+        "zIndex": null,
         "parent_uuid": "",
         "source": "",
-        "version": "1794751759417",
-        "updateTime": 1794751759417
+        "version": "1794826661485",
+        "updateTime": 1794826661485
       }
     },
     "panels": {
@@ -88,9 +89,7 @@
     },
     "blockSymbols": {},
     "owner": {
-      "uuid": "dde33ef05b9f4b7faaf3bab6902eaa4b"
-    },
-    "simSchematics": {},
-    "simulations": {}
+      "uuid": ""
+    }
   }
 }

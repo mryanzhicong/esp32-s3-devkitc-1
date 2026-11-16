@@ -1,3 +1,4 @@
+#include "app/button.h"
 #include "app/power.h"
 #include "devices/ds3231.h"
 #include "voice/session.h"
@@ -50,6 +51,33 @@ constexpr bool powerBoundaries() {
   return !power.shouldSleep(4999, 0) && power.shouldSleep(5000, 0);
 }
 static_assert(powerBoundaries(), "screen timeout, blocking and timer rollover");
+
+constexpr bool buttonGestures() {
+  using Event = Button::Event;
+  Button ai;
+  Button screen;
+  if (ai.update(true, 0) != Event::None || ai.update(true, 900) != Event::None)
+    return false;
+  if (ai.update(false, 901) != Event::None || ai.update(false, 1151) != Event::None)
+    return false;
+  screen.update(false, 901);
+  screen.update(false, 1151);
+  if (screen.update(true, 1200) != Event::None ||
+      screen.update(false, 1205) != Event::None || screen.update(false, 1240) != Event::None)
+    return false;
+  if (ai.update(true, 1250) != Event::None || ai.update(true, 1275) != Event::Pressed ||
+      ai.update(true, 1699) != Event::None || ai.update(true, 1700) != Event::Held ||
+      ai.update(true, 1900) != Event::None)
+    return false;
+  if (ai.update(false, 1950) != Event::None || ai.update(false, 1975) != Event::HoldReleased)
+    return false;
+  return screen.update(true, 2000) == Event::None &&
+         screen.update(true, 2025) == Event::Pressed &&
+         screen.update(false, 2100) == Event::None &&
+         screen.update(false, 2125) == Event::ClickReleased;
+}
+
+static_assert(buttonGestures(), "separate buttons ignore startup and bounce, emit one hold and distinguish releases");
 
 constexpr bool boundedRecording() {
   int16_t storage[6] = {77, 0, 0, 0, 0, 88};

@@ -21,7 +21,7 @@ void drawRobot(GFXcanvas16 &canvas, int cx, int cy,
 
 void drawAnimation(GFXcanvas16 &canvas, uint32_t now,
                    const VoiceStatus &voice, const MicrophoneStatus &microphone) {
-  const int cx = 133, cy = 31;
+  const int cx = 192, cy = 81;
   if (voice.stage == VoiceStage::Ready) {
     const uint16_t mutedMic = rgb(101, 158, 169);
     canvas.drawRoundRect(cx - 5, cy - 18, 10, 22, 5, mutedMic);
@@ -96,13 +96,13 @@ void drawAnimation(GFXcanvas16 &canvas, uint32_t now,
 }
 
 void meter(GFXcanvas16 &canvas, int y, const char *label, unsigned percent) {
-  constexpr int width = 78;
+  constexpr int left = 48, width = 178;
   canvas.setTextColor(rgb(143, 179, 187));
-  canvas.setCursor(4, y);
+  canvas.setCursor(14, y);
   canvas.print(label);
-  canvas.fillRect(27, y + 1, width, 5, rgb(35, 79, 91));
+  canvas.fillRect(left, y, width, 8, rgb(35, 79, 91));
   const int filled = width * std::min(percent, 100u) / 100;
-  if (filled) canvas.fillRect(27, y + 1, filled, 5, rgb(82, 211, 221));
+  if (filled) canvas.fillRect(left, y, filled, 8, rgb(82, 211, 221));
 }
 }
 
@@ -113,36 +113,37 @@ void VoicePage::draw(GFXcanvas16 &canvas, uint32_t now, const VoiceStatus &voice
   canvas.fillScreen(0);
   canvas.setTextWrap(false);
   canvas.setTextColor(rgb(82, 211, 221));
-  canvas.setTextSize(2);
-  canvas.setCursor(4, 3);
+  canvas.setTextSize(3);
+  canvas.setCursor(14, 14);
   canvas.print("VOICE AI");
 
   canvas.setTextSize(1);
   canvas.setTextColor(voice.stage == VoiceStage::Error ? rgb(255, 166, 132)
                     : voice.stage == VoiceStage::Disabled ? rgb(143, 179, 187)
                     : rgb(82, 211, 221));
-  canvas.setCursor(4, 21);
-  char line[18];
-  snprintf(line, sizeof(line), "%.17s", voice.message);
+  canvas.setCursor(14, 65);
+  constexpr int lineChars = 21;
+  char line[lineChars + 1];
+  const int messageLength = snprintf(line, sizeof(line), "%s", voice.message);
   canvas.print(line);
-  if (voice.message[0] && snprintf(line, sizeof(line), "%s", voice.message) >= 18) {
-    canvas.setCursor(4, 29);
-    canvas.print(voice.message + 17);
+  if (messageLength > lineChars) {
+    canvas.setCursor(14, 79);
+    canvas.print(voice.message + lineChars);
   } else if (voice.httpStatus) {
     snprintf(line, sizeof(line), "HTTP %u", static_cast<unsigned>(voice.httpStatus));
-    canvas.setCursor(4, 29);
+    canvas.setCursor(14, 79);
     canvas.print(line);
   }
 
   drawAnimation(canvas, now, voice, microphone);
-  meter(canvas, 38, "REC", recording ? voice.recordedMs * 100u / VoiceFormat::MAX_RECORD_MS : 0);
-  meter(canvas, 48, "MIC", recording && microphone.receiving ? microphone.level : 0);
-  meter(canvas, 58, "SPK", playing ? voice.speakerLevel : 0);
-  canvas.drawFastHLine(4, 68, 152, rgb(35, 79, 91));
+  meter(canvas, 131, "REC", recording ? voice.recordedMs * 100u / VoiceFormat::MAX_RECORD_MS : 0);
+  meter(canvas, 155, "MIC", recording && microphone.receiving ? microphone.level : 0);
+  meter(canvas, 179, "SPK", playing ? voice.speakerLevel : 0);
+  canvas.drawFastHLine(14, 207, 212, rgb(35, 79, 91));
   canvas.setTextColor(rgb(230, 244, 246));
-  canvas.setCursor(4, 71);
+  canvas.setCursor(14, 219);
   const char *hint = voice.stage == VoiceStage::Disabled ? "AI VOICE OFF"
-                   : playing ? "BOOT: STOP"
+                   : playing ? "SW2: STOP"
                    : voice.stage == VoiceStage::Cancelling ? "PLEASE WAIT"
                    : "HOLD: TALK  RELEASE: SEND";
   canvas.print(hint);
