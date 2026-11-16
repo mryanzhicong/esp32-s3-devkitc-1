@@ -46,10 +46,26 @@ class HttpProviders:
 
     async def transcribe(self, wav: bytes) -> str:
         stage = self.config["stt"]
-        form = {"model": stage["model"]}
-        if stage.get("language"):
-            form["language"] = stage["language"]
-        result = self.decode(await self.request("stt", files={"file": ("speech.wav", wav, "audio/wav")}, form=form), "STT")
+        protocol = stage.get("protocol", "openai")
+        if protocol == "deepseek":
+            result = self.decode(
+                await self.request(
+                    "stt", files={"file": ("speech.wav", wav, "audio/wav")}
+                ),
+                "STT",
+            )
+        else:
+            form = {"model": stage["model"]}
+            if stage.get("language"):
+                form["language"] = stage["language"]
+            result = self.decode(
+                await self.request(
+                    "stt",
+                    files={"file": ("speech.wav", wav, "audio/wav")},
+                    form=form,
+                ),
+                "STT",
+            )
         text = result.get("text")
         if not isinstance(text, str):
             raise GatewayError("PROVIDER_PROTOCOL", "STT returned no text")
@@ -76,17 +92,22 @@ class HttpProviders:
 
     async def synthesize(self, text: str) -> bytes:
         stage = self.config["tts"]
-        senseaudio = stage.get("protocol", "openai") == "senseaudio"
-        if senseaudio:
+        protocol = stage.get("protocol", "openai")
+        if protocol == "deepseek":
+            fmt = stage.get("format", "wav")
+            body = {"text": text, "voice_id": stage["voice_id"], "format": fmt}
+            if "filter_markdown" in stage:
+                body["filter_markdown"] = stage["filter_markdown"]
+            data = await self.request("tts", body=body)
+            if fmt == "pcm":
+                data = pcm_wav(24000, data)
+        elif protocol == "senseaudio":
             body = {
                 "model": stage["model"], "text": text, "stream": False,
                 "voice_setting": {"voice_id": stage["voice_id"], "speed": stage.get("speed", 1), "vol": stage.get("vol", 1), "pitch": stage.get("pitch", 0)},
                 "audio_setting": {"format": "wav", "sample_rate": stage.get("sample_rate", 16000), "channel": 1},
             }
-        else:
-            body = {"model": stage["model"], "voice": stage.get("voice", "alloy"), "input": text, "response_format": "wav"}
-        data = await self.request("tts", body=body)
-        if senseaudio:
+            data = await self.request("tts", body=body)
             result = self.decode(data, "TTS")
             try:
                 encoded = result["data"]["audio"]
@@ -95,6 +116,9 @@ class HttpProviders:
                 data = bytes.fromhex(encoded)
             except (KeyError, TypeError, ValueError) as exc:
                 raise GatewayError("PROVIDER_PROTOCOL", "TTS returned invalid audio") from exc
+        else:
+            body = {"model": stage["model"], "voice": stage.get("voice", "alloy"), "input": text, "response_format": "wav"}
+            data = await self.request("tts", body=body)
         try:
             rate, pcm = wav_info(data)
         except GatewayError as exc:

@@ -5,6 +5,7 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import httpx
 from websockets.asyncio.client import connect
@@ -66,7 +67,7 @@ def open_provider(config: dict, *, tts: bool = False):
     )
 
 
-async def recognize(config: dict, audio: AsyncIterator[bytes], ready: Callable[[], Awaitable[None]]) -> str:
+async def _recognize_senseaudio(config: dict, audio: AsyncIterator[bytes], ready: Callable[[], Awaitable[None]]) -> str:
     timeout = float(config.get("timeout_seconds", 60))
     async with open_provider(config) as ws:
         await expect(ws, "connected_success", "STT", timeout)
@@ -115,6 +116,15 @@ async def recognize(config: dict, audio: AsyncIterator[bytes], ready: Callable[[
         if not transcript:
             raise GatewayError("NO_SPEECH", "No speech was recognized")
         return transcript
+
+
+async def recognize(config: dict, audio: AsyncIterator[bytes], ready: Callable[[], Awaitable[None]]) -> str:
+    if config.get("protocol", "senseaudio") != "senseaudio":
+        raise GatewayError(
+            "PROVIDER_UNSUPPORTED",
+            "STT provider does not support WebSocket streaming",
+        )
+    return await _recognize_senseaudio(config, audio, ready)
 
 
 async def sse_events(response: httpx.Response):
@@ -190,11 +200,14 @@ async def complete(config: dict, assistant: dict, history: list, text: str, chun
 
 
 async def synthesize(config: dict, chunks: asyncio.Queue, output: Callable[[bytes], Awaitable[None]]):
+    if config.get("protocol", "senseaudio") == "deepseek":
+        await _synthesize_deepseek(config, chunks, output)
+        return
     progress = {"tts_phase": "connecting", "text_chunks_sent": 0,
                 "text_chars_sent": 0, "blank_chunks_skipped": 0,
                 "audio_bytes_received": 0, "finish_sent": False}
     try:
-        await _synthesize(config, chunks, output, progress)
+        await _synthesize_senseaudio(config, chunks, output, progress)
     except Exception as exc:
         def annotate(error):
             if isinstance(error, BaseExceptionGroup):
@@ -206,7 +219,78 @@ async def synthesize(config: dict, chunks: asyncio.Queue, output: Callable[[byte
         raise
 
 
-async def _synthesize(config, chunks, output, progress):
+def _deepseek_tts_url(config: dict) -> str:
+    parts = urlsplit(config["endpoint_url"])
+    query = {"voice_id": config["voice_id"], "format": config.get("format", "pcm")}
+    if "filter_markdown" in config:
+        query["filter_markdown"] = "true" if config["filter_markdown"] else "false"
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+async def _synthesize_deepseek(config: dict, chunks: asyncio.Queue, output: Callable[[bytes], Awaitable[None]]):
+    timeout = float(config.get("timeout_seconds", 60))
+    rate = int(config.get("sample_rate", 24000))
+    total = 0
+    tail = b""
+    sent_finish = False
+
+    async with connect(
+        _deepseek_tts_url(config), additional_headers=headers(config),
+        open_timeout=15, close_timeout=3, max_size=2 * 1024 * 1024,
+        max_queue=4, compression=None, proxy=None,
+    ) as ws:
+        async def send_text():
+            nonlocal sent_finish
+            while True:
+                text = await chunks.get()
+                if text is None:
+                    sent_finish = True
+                    await ws.send('{"event":"finish_text"}')
+                    return
+                if not isinstance(text, str):
+                    raise GatewayError("PROVIDER_PROTOCOL", "TTS text chunk must be a string")
+                if not text.strip():
+                    continue
+                await ws.send(json.dumps({"event": "text", "text": text}, ensure_ascii=False))
+
+        async def receive_audio():
+            nonlocal total, tail
+            while True:
+                raw = await asyncio.wait_for(ws.recv(), timeout)
+                if isinstance(raw, bytes):
+                    pcm = tail + raw
+                    tail = pcm[len(pcm) & ~1:]
+                    pcm = pcm[:len(pcm) & ~1]
+                    total += len(pcm)
+                    if total > rate * 2 * 120:
+                        raise GatewayError("AUDIO_LIMIT", "TTS audio exceeds 120 seconds")
+                    for offset in range(0, len(pcm), 2048):
+                        await output(pcm[offset:offset + 2048])
+                    continue
+                try:
+                    item = json.loads(raw)
+                except (ValueError, TypeError, UnicodeDecodeError) as exc:
+                    raise GatewayError("PROVIDER_PROTOCOL", "TTS returned invalid event") from exc
+                if not isinstance(item, dict):
+                    raise GatewayError("PROVIDER_PROTOCOL", "TTS returned invalid event")
+                if item.get("event") != "finish":
+                    continue
+                code = item.get("code")
+                if code != "success":
+                    diagnostics = {"provider": "TTS"}
+                    if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code):
+                        diagnostics["code"] = code
+                    raise GatewayError("PROVIDER_REJECTED", "TTS rejected the request", diagnostics=diagnostics)
+                if not sent_finish or tail or not total:
+                    raise GatewayError("AUDIO_FORMAT", "TTS ended with empty or incomplete PCM")
+                return
+
+        async with asyncio.TaskGroup() as group:
+            group.create_task(send_text())
+            group.create_task(receive_audio())
+
+
+async def _synthesize_senseaudio(config, chunks, output, progress):
     timeout = float(config.get("timeout_seconds", 60))
     rate = int(config["sample_rate"])
     async with open_provider(config, tts=True) as ws:

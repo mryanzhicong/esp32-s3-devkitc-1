@@ -20,56 +20,99 @@
     "max_reply_chars": 500,
     "text_chunk_chars": 24
   },
-  "http": {
-    "llm": {
-      "base_url": "https://api.deepseek.com",
+  "providers": {
+    "senseaudio": {
       "api_key": "",
-      "api_key_env": "AI_HTTP_LLM_API_KEY",
-      "model": "YOUR_HTTP_LLM_MODEL",
-      "timeout_seconds": 60
+      "stt": {
+        "http": {
+          "protocol": "senseaudio",
+          "endpoint_url": "https://api.senseaudio.cn/v1/audio/transcriptions",
+          "timeout_seconds": 60,
+          "options": {
+            "model": "YOUR_HTTP_STT_MODEL",
+            "language": "zh"
+          }
+        },
+        "ws": {
+          "protocol": "senseaudio",
+          "endpoint_url": "wss://api.senseaudio.cn/ws/v1/audio/transcriptions",
+          "timeout_seconds": 60,
+          "options": {
+            "model": "YOUR_WS_STT_MODEL"
+          }
+        }
+      },
+      "tts": {
+        "http": {
+          "protocol": "senseaudio",
+          "endpoint_url": "https://api.senseaudio.cn/v1/t2a_v2",
+          "timeout_seconds": 60,
+          "options": {
+            "model": "YOUR_HTTP_TTS_MODEL",
+            "voice_id": "YOUR_HTTP_VOICE_ID",
+            "sample_rate": 32000
+          }
+        },
+        "ws": {
+          "protocol": "senseaudio",
+          "endpoint_url": "wss://api.senseaudio.cn/ws/v1/t2a_v2",
+          "timeout_seconds": 60,
+          "options": {
+            "model": "YOUR_WS_TTS_MODEL",
+            "voice_id": "YOUR_WS_VOICE_ID",
+            "sample_rate": 32000
+          }
+        }
+      }
     },
-    "stt": {
-      "endpoint_url": "https://api.senseaudio.cn/v1/audio/transcriptions",
+    "deepseek": {
       "api_key": "",
-      "api_key_env": "AI_HTTP_STT_API_KEY",
-      "model": "YOUR_HTTP_STT_MODEL",
-      "language": "zh",
-      "timeout_seconds": 60
-    },
-    "tts": {
-      "protocol": "senseaudio",
-      "endpoint_url": "https://api.senseaudio.cn/v1/t2a_v2",
-      "api_key": "",
-      "api_key_env": "AI_HTTP_TTS_API_KEY",
-      "model": "YOUR_HTTP_TTS_MODEL",
-      "voice_id": "YOUR_HTTP_VOICE_ID",
-      "sample_rate": 32000,
-      "timeout_seconds": 60
+      "llm": {
+        "protocol": "openai",
+        "base_url": "https://api.deepseek.com",
+        "timeout_seconds": 60,
+        "options": {
+          "model": "deepseek-flash"
+        }
+      },
+      "stt": {
+        "protocol": "deepseek",
+        "endpoint_url": "https://api.deepseek.com/v1/tools/asr",
+        "timeout_seconds": 60
+      },
+      "tts": {
+        "http": {
+          "protocol": "deepseek",
+          "endpoint_url": "https://api.deepseek.com/v1/tools/tts",
+          "timeout_seconds": 60,
+          "options": {
+            "voice_id": "stella",
+            "format": "wav"
+          }
+        },
+        "ws": {
+          "protocol": "deepseek",
+          "endpoint_url": "wss://api.deepseek.com/v1/tools/tts",
+          "timeout_seconds": 60,
+          "options": {
+            "voice_id": "stella",
+            "format": "pcm",
+            "sample_rate": 24000
+          }
+        }
+      }
     }
   },
-  "ws": {
-    "llm": {
-      "base_url": "https://api.deepseek.com",
-      "api_key": "",
-      "api_key_env": "AI_WS_LLM_API_KEY",
-      "model": "YOUR_WS_LLM_MODEL",
-      "timeout_seconds": 60
+  "pipelines": {
+    "http": {
+      "stt": "deepseek.stt",
+      "llm": "deepseek.llm",
+      "tts": "deepseek.tts.http"
     },
-    "stt": {
-      "endpoint_url": "wss://api.senseaudio.cn/ws/v1/audio/transcriptions",
-      "api_key": "",
-      "api_key_env": "AI_WS_STT_API_KEY",
-      "model": "YOUR_WS_STT_MODEL",
-      "timeout_seconds": 60
-    },
-    "tts": {
-      "endpoint_url": "wss://api.senseaudio.cn/ws/v1/t2a_v2",
-      "api_key": "",
-      "api_key_env": "AI_WS_TTS_API_KEY",
-      "model": "YOUR_WS_TTS_MODEL",
-      "voice_id": "YOUR_WS_VOICE_ID",
-      "sample_rate": 32000,
-      "timeout_seconds": 60
+    "ws": {
+      "stt": "senseaudio.stt.ws",
+      "llm": "deepseek.llm",
+      "tts": "senseaudio.tts.ws"
     }
   }
 }

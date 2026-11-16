@@ -1,7 +1,6 @@
 """Public errors, authentication and private diagnostic redaction."""
 
 import json
-import os
 import re
 import secrets
 
@@ -17,7 +16,7 @@ class GatewayError(Exception):
 
 
 def api_key(config: dict) -> str:
-    return os.getenv(config.get("api_key_env", ""), "") or config.get("api_key", "")
+    return config.get("api_key", "")
 
 
 def identity(headers, token: str) -> str:

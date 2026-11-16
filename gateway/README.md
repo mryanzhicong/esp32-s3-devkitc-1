@@ -43,23 +43,27 @@ gateway/
 
 需要 Python 3.11 或更新版本。
 
-复制 `config.example.json` 为 `config.json`，填写顶层 `server` 的模式、监听地址、端口和至少 32 字符的随机设备令牌。
+复制 `config.example.json` 为 `config.json`，填写顶层 `server` 的模式、监听地址、端口和至少 32 字符的随机设备令牌；同时填写 `providers` 中的 `api_key`，并按 `pipelines` 选择各阶段 provider。
 
 默认监听本机 `8766`，由 Apache 提供公网 HTTPS/WSS。
 
-配置按用途分组：
+配置分成四层：
 
 - `server`：监听、认证、并发、频率、会话和超时。
 - `assistant`：提示词、历史长度和回答限制。
-- `http` / `ws`：各模式的 `stt`、`llm`、`tts` 参数，只校验和使用所选模式的设置。
+- `providers`：各厂商/各阶段的地址、协议、密钥和参数。
+- `pipelines`：HTTP/WS 两条管线分别引用 `stt`、`llm`、`tts` 使用的 provider。
 
-密钥可写入 `api_key`，或通过 `api_key_env` 指定环境变量名；非空环境变量优先。
+`providers` 和 `pipelines` 的写法见下文“provider 与 pipeline”。`server.mode` 只决定启用哪条管线；未选中的管线不会实例化。
 
-保存密钥的配置或环境文件应限制读取权限。
+密钥直接写入对应 provider 的 `api_key`。`api_key_env` 已移除；旧配置出现该字段会直接报错，不会静默忽略。
+
+保存密钥的 `config.json` 应限制读取权限。
 
 请求限制：
 
 - HTTP 请求体上限为 3 MiB，WAV 时长另受 `server.max_record_seconds` 限制。
+- DeepSeek ASR 单次最长 120 秒，且只支持 HTTP 模式；HTTP 模式的 3 MiB 请求体约对应 16 kHz 单声道 WAV 98 秒。需要更长录音时，要同时提高 [http.py](gateway/http.py) 的请求体上限。
 - `server.turn_timeout_seconds` 限制整轮处理时间，超时取消上游调用并释放名额。
 
 会话行为：
@@ -219,28 +223,66 @@ python -c 'import secrets; print(secrets.token_urlsafe(32))'
 | `server.host` / `server.port` | 使用当前代理时保持 `127.0.0.1` / `8766` |
 | `server.mode` | `http` 或 `ws`；`websocket` 与 `ws` 等价 |
 | `server.device_token` | 至少 32 字符的独立设备令牌，替换模板占位值 |
-| `http.stt` / `http.llm` / `http.tts` | HTTP 模式使用的地址、模型和密钥 |
-| `ws.stt` / `ws.llm` / `ws.tts` | WS 模式使用的地址、模型和密钥；即使 mode 填 websocket，分组名仍为 ws |
+| `providers` | 各厂商/阶段的地址、协议、`api_key` 和 `options` |
+| `pipelines` | HTTP/WS 管线，按 `stt`、`llm`、`tts` 引用 provider |
 | `assistant.system_prompt` | 助手提示词 |
 | `assistant.history_turns` / `max_reply_chars` | 历史轮数与回复字符上限 |
 | `assistant.text_chunk_chars` | WS 模式送给 TTS 的文本分段长度 |
 | `server.audio_window_bytes` | WS 音频确认窗口，4096–65536 范围内的偶数，模板为 65536 |
 
-只需准备所选模式的上游参数，模板中的 `YOUR_...` 均需替换为实际值。
+密钥直接写入 provider 的 `api_key`。各阶段可以使用同一厂商 key，也可以分别覆盖；模型名、音色及调用权限以实际账号为准。
 
-各阶段密钥可不同；模型名、音色及调用权限以实际账号为准。
+#### provider 与 pipeline
 
-上游地址与协议要求：
+`providers` 定义“怎么调用”，`pipelines` 定义“用谁”。路由格式为：
 
-- STT/TTS：HTTP 模式填写完整 `https://...` 地址；WS 模式填写完整 `wss://...` 地址。
-- LLM：两种模式都填写 HTTP(S) `base_url`，程序追加 `/chat/completions`，不要重复填写该路径。WS 模式还要求 LLM 支持 SSE 流式返回。
-- TTS 协议：HTTP 模式可选 `openai` 或 `senseaudio`；WS 模式使用 SenseAudio 流式协议。
+```text
+vendor.stage            例如 deepseek.llm、senseaudio.stt
+vendor.stage.variant    例如 deepseek.tts.ws、senseaudio.tts.http
+```
 
-直接把密钥写入受限配置最便于初次部署。
+公共字段放在 stage 外层：
 
-若选择环境变量，先将对应 `api_key_env` 设为变量名；示例变量为 `AI_HTTP_STT_API_KEY`、`AI_HTTP_LLM_API_KEY`、`AI_HTTP_TTS_API_KEY` 和对应的 `AI_WS_*`。
+| 字段 | 说明 |
+| --- | --- |
+| `protocol` | 适配器协议：`openai`、`senseaudio`、`deepseek` |
+| `endpoint_url` | STT/TTS 的完整 URL；LLM 使用 `base_url` |
+| `api_key` | 直接写入的密钥；留空则不发送认证头。可放在 vendor 层作为默认值，stage 内同名值优先 |
+| `timeout_seconds` | 该阶段超时，1–120 秒 |
+| `options` | provider 私有参数，例如 `model`、`voice_id`、`format`、`sample_rate` |
 
-非空环境变量优先于配置中的 `api_key`。
+示例配置的路由是：
+
+- HTTP：`deepseek.stt` → `deepseek.llm` → `deepseek.tts.http`（三项都是 DeepSeek 原生 HTTP 接口）
+- WS：`senseaudio.stt.ws` → `deepseek.llm` → `senseaudio.tts.ws`（WS 需要流式 ASR）
+
+DeepSeek ASR 是整段 HTTP 接口，不支持流式识别，因此 **WS 模式不接受 `deepseek.stt`**；配置校验会直接报错，不会缓冲录音后伪装成流式。需要 DeepSeek ASR 时请使用 HTTP 模式。DeepSeek TTS 的 WS 输出为 24 kHz 单声道 PCM，`sample_rate` 必须为 `24000`，这是 DeepSeek WebSocket TTS 的原生格式。
+
+DeepSeek ASR/TTS 没有 `model` 参数；DeepSeek TTS 也不支持 `speed`/`vol`/`pitch`。这些字段写在 DeepSeek stage 里会直接报错，不会静默忽略。DeepSeek HTTP TTS 的 `sample_rate` 同样不接受，采样率以返回的 WAV 为准。
+
+DeepSeek LLM 的 `options.model` 使用 `deepseek-flash`（V4.1-Flash）；ASR/TTS 是独立的 `/v1/tools/asr`、`/v1/tools/tts` 工具接口，不设置 `model`。如果改用 Chat Completions 的 `deepseek-flash` 内置工具方式来串联语音能力，那是另一套请求形态，不是当前网关的独立工具 API 路径。
+
+如果 WS 想用 DeepSeek TTS，只切换 TTS 一项即可：
+
+```json
+"ws": {
+  "stt": "senseaudio.stt.ws",
+  "llm": "deepseek.llm",
+  "tts": "deepseek.tts.ws"
+}
+```
+
+修改配置后运行：
+
+```sh
+python - <<'PY'
+import json
+from gateway.config import validate
+with open('config.json', encoding='utf-8') as file:
+    config = validate(json.load(file))
+print('配置通过，模式:', config['server']['mode'], '端口:', config['server']['port'])
+PY
+```
 
 ### 5. 设置文件权限并验证配置
 
@@ -289,28 +331,13 @@ install -o root -g root -m 0644 deploy/voice-gateway.service.example \
 
 模板使用绝对路径，部署目录变化时两处都要修改。
 
-如使用环境变量密钥，创建环境文件：
+密钥已经写在 `config.json` 的 provider `api_key` 中，不需要额外的 systemd 环境文件。确认服务账户只能读取该文件：
 
 ```sh
-test -e /etc/voice-gateway.env || install -o root -g root -m 0600 /dev/null /etc/voice-gateway.env
+chmod 0640 config.json
 ```
 
-编辑环境文件，按所选模式填写密钥。WS 模式示例：
-
-```text
-AI_WS_STT_API_KEY=识别密钥
-AI_WS_LLM_API_KEY=对话模型密钥
-AI_WS_TTS_API_KEY=合成密钥
-```
-
-执行 `systemctl edit voice-gateway.service`，添加：
-
-```ini
-[Service]
-EnvironmentFile=/etc/voice-gateway.env
-```
-
-systemd 服务不会自动继承交互终端的 `export`；`EnvironmentFile` 由服务管理器读取。[systemd 环境与运行目录说明](https://www.freedesktop.org/software/systemd/man/254/systemd.exec.html)。
+`api_key_env` 已不再支持；不要把密钥放进 `EnvironmentFile` 或 unit 的 `Environment=`，网关不会读取它们。
 
 启动并检查：
 

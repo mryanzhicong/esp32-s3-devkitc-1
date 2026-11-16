@@ -116,13 +116,43 @@ def test_invalid_config(field, value):
         create_app(settings)
 
 
-def test_only_selected_provider_config_is_validated():
-    settings = config()
-    settings["ws"] = None
-    validate(settings)
-    assert "turn_timeout_seconds" in validate(settings)["server"]
-    settings["server"]["mode"] = "ws"
+def test_only_selected_pipeline_is_validated():
+    settings = config("http")
+    settings["pipelines"]["http"]["stt"] = "missing.stt"
     with pytest.raises(ValueError):
+        validate(settings)
+
+    settings = config("ws")
+    settings["pipelines"]["http"]["stt"] = "missing.stt"
+    validated = validate(settings)
+    assert validated["stt"]["protocol"] == "senseaudio"
+    settings["pipelines"]["ws"]["stt"] = "missing.stt"
+    with pytest.raises(ValueError):
+        validate(settings)
+
+
+def test_api_key_is_direct_and_env_field_is_rejected():
+    settings = config()
+    settings["providers"]["deepseek"]["api_key"] = "sk-direct"
+    settings["pipelines"]["http"]["stt"] = "deepseek.stt"
+    validated = validate(settings)
+    assert validated["llm"]["api_key"] == "sk-direct"
+    assert validated["stt"]["api_key"] == "sk-direct"
+
+    settings = config()
+    settings["providers"]["deepseek"]["api_key_env"] = "DEEPSEEK_API_KEY"
+    with pytest.raises(ValueError, match="api_key_env"):
+        validate(settings)
+
+    settings = config()
+    settings["providers"]["deepseek"]["llm"]["options"]["api_key_env"] = "DEEPSEEK_API_KEY"
+    settings["pipelines"]["http"]["llm"] = "deepseek.llm"
+    with pytest.raises(ValueError, match="api_key_env"):
+        validate(settings)
+
+    settings = config("http")
+    settings["providers"]["senseaudio"]["stt"]["api_key_env"] = "OLD_KEY"
+    with pytest.raises(ValueError, match="api_key_env"):
         validate(settings)
 
 
@@ -235,13 +265,18 @@ def test_http_provider_wire_formats():
 
     def upstream(request):
         requests.append(request)
-        if request.url.path.endswith("transcriptions"):
+        if request.url.path == "/v1/tools/asr":
             assert b'name="file"' in request.content and b"RIFF" in request.content
+            assert b'name="model"' not in request.content
             return httpx.Response(200, json={"text": "你好"})
         if request.url.path.endswith("chat/completions"):
             assert json.loads(request.content)["messages"][-1]["content"] == "你好"
             return httpx.Response(200, json={"choices": [{"message": {"content": "收到"}}]})
-        return httpx.Response(200, json={"data": {"audio": wav_input(2).hex()}})
+        if request.url.path == "/v1/tools/tts":
+            body = json.loads(request.content)
+            assert body["voice_id"] == "stella" and body["format"] == "wav"
+            return httpx.Response(200, content=wav_input())
+        raise AssertionError(request.url)
 
     async def scenario():
         settings = validate(config())
@@ -254,6 +289,119 @@ def test_http_provider_wire_formats():
                 assert audio.getnchannels() == 1 and audio.getsampwidth() == 2
         assert len(requests) == 3
     asyncio.run(scenario())
+
+
+def test_deepseek_unsupported_options_are_rejected():
+    settings = config("http")
+    settings["providers"]["deepseek"]["tts"]["http"]["options"]["speed"] = 1.2
+    with pytest.raises(ValueError, match="speed"):
+        validate(settings)
+
+    settings = config("http")
+    settings["providers"]["deepseek"]["stt"]["options"] = {"model": "unsupported"}
+    with pytest.raises(ValueError, match="model"):
+        validate(settings)
+
+    settings = config("http")
+    settings["providers"]["deepseek"]["tts"]["http"]["options"]["sample_rate"] = 16000
+    with pytest.raises(ValueError, match="sample_rate"):
+        validate(settings)
+
+
+def test_deepseek_http_wire_formats():
+    requests = []
+
+    def upstream(request):
+        requests.append(request)
+        if request.url.path == "/v1/tools/asr":
+            assert b'name="file"' in request.content and b"RIFF" in request.content
+            assert b'name="model"' not in request.content
+            return httpx.Response(200, json={"text": "你好"})
+        if request.url.path.endswith("/chat/completions"):
+            assert json.loads(request.content)["messages"][-1]["content"] == "你好"
+            return httpx.Response(200, json={"choices": [{"message": {"content": "收到"}}]})
+        if request.url.path == "/v1/tools/tts":
+            body = json.loads(request.content)
+            assert body["voice_id"] == "stella" and body["format"] == "wav"
+            return httpx.Response(200, content=wav_input())
+        raise AssertionError(request.url)
+
+    async def scenario():
+        settings = config("http")
+        settings["pipelines"]["http"] = {
+            "stt": "deepseek.stt",
+            "llm": "deepseek.llm",
+            "tts": "deepseek.tts.http",
+        }
+        resolved = validate(settings)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(upstream)) as client:
+            providers = HttpProviders(resolved, client)
+            text = await providers.transcribe(wav_input())
+            reply = await providers.complete(text, [])
+            output = await providers.synthesize(reply)
+            assert output.startswith(b"RIFF")
+        assert len(requests) == 3
+
+    asyncio.run(scenario())
+
+
+def test_ws_deepseek_asr_is_rejected():
+    settings = config("ws")
+    settings["pipelines"]["ws"]["stt"] = "deepseek.stt"
+    with pytest.raises(ValueError, match="WebSocket streaming"):
+        validate(settings)
+
+
+def test_deepseek_ws_tts_streams_pcm(monkeypatch):
+    from contextlib import asynccontextmanager
+    from gateway.providers import streaming
+
+    sockets, urls = [], []
+
+    class Socket:
+        def __init__(self):
+            self.sent = []
+            self.events = asyncio.Queue()
+
+        async def send(self, raw):
+            self.sent.append(raw)
+            event = json.loads(raw)
+            if event["event"] == "finish_text":
+                await self.events.put(b"\x01\x00\x02\x00")
+                await self.events.put(json.dumps({"event": "finish", "code": "success"}))
+
+        async def recv(self):
+            return await self.events.get()
+
+    @asynccontextmanager
+    async def fake_connect(url, **kwargs):
+        urls.append(url)
+        socket = Socket()
+        sockets.append(socket)
+        yield socket
+
+    monkeypatch.setattr(streaming, "connect", fake_connect)
+    settings = config("ws")
+    settings["pipelines"]["ws"]["tts"] = "deepseek.tts.ws"
+    resolved = validate(settings)
+
+    async def scenario():
+        chunks = asyncio.Queue()
+        chunks.put_nowait("你好")
+        chunks.put_nowait(None)
+        output = []
+
+        async def collect(pcm):
+            output.append(pcm)
+
+        await streaming.synthesize(resolved["tts"], chunks, collect)
+        return output
+
+    output = asyncio.run(scenario())
+    assert b"".join(output) == b"\x01\x00\x02\x00"
+    assert "voice_id=stella" in urls[0] and "format=pcm" in urls[0]
+    assert json.loads(sockets[0].sent[0]) == {"event": "text", "text": "你好"}
+    assert json.loads(sockets[0].sent[1]) == {"event": "finish_text"}
 
 
 def test_diagnostics_redact_credentials():
@@ -411,6 +559,8 @@ def test_openai_tts_and_provider_rejection():
     async def scenario():
         settings = validate(config())
         settings["tts"]["protocol"] = "openai"
+        settings["tts"]["model"] = "tts-1"
+        settings["tts"]["voice"] = "alloy"
 
         def upstream(request):
             assert json.loads(request.content)["response_format"] == "wav"
