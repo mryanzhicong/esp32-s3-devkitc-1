@@ -12,6 +12,12 @@
 
 两种接口使用 [pipeline.py](gateway/pipeline.py) 中同一套流式管线逻辑：LLM 增量输出按句切分后送入 TTS，PCM 经有界缓存输出。HTTP 模式把 PCM 收集完后封装为 WAV 返回，WS 模式边生成边下发。设备侧协议为 v1。
 
+## 运行架构
+
+![voice-gateway 运行架构](docs/architecture/voice-gateway-runtime.png)
+
+图中是运行时主链路：设备经 Apache（生产部署可选）进入网关进程，由 HTTP v1 / WS v1 接口和运行时管控接入，语音管线再通过上游适配器访问百炼、DeepSeek 或 SenseAudio。可缩放的交互版是 [voice-gateway-runtime.html](docs/architecture/voice-gateway-runtime.html)（仓库里点开是源码，下载后用浏览器打开）。
+
 ## 文件结构
 
 ```text
@@ -48,6 +54,11 @@ gateway/
 ├── deploy/
 │   ├── apache.conf.example             # Apache 反向代理配置
 │   └── voice-gateway.service.example   # systemd 服务配置
+├── docs/
+│   ├── qwen-adapter-plan.md            # 千问适配方案
+│   └── architecture/
+│       ├── voice-gateway-runtime.html  # 交互式运行架构图
+│       └── voice-gateway-runtime.png   # README 用的静态架构图
 ├── config.example.json                 # 配置模板
 ├── requirements.txt                    # 运行依赖
 ├── requirements-dev.txt                # 测试依赖
@@ -301,8 +312,8 @@ DeepSeek LLM 的 `options.model` 使用 `deepseek-flash`（V4.1-Flash）；ASR/T
 
 千问语音接口走阿里云百炼（Model Studio）。在百炼控制台获取 API Key 和业务空间 ID，地域选华北 2（北京）。域名有两种写法：
 
-- 专属域名：`{WorkspaceId}.cn-beijing.maas.aliyuncs.com`（文档建议使用）
-- 旧域名：`dashscope.aliyuncs.com`（示例配置使用；模板里不能写 `{WorkspaceId}` 占位符）
+- 专属域名：`{WorkspaceId}.cn-beijing.maas.aliyuncs.com`（文档建议使用；示例配置用 `{WorkspaceId}` 占位，部署前必须替换）
+- 旧域名：`dashscope.aliyuncs.com`（仍可用）
 
 四个接口的路径：
 
@@ -318,7 +329,7 @@ DeepSeek LLM 的 `options.model` 使用 `deepseek-flash`（V4.1-Flash）；ASR/T
 - ASR：WS 用 `qwen-audio-3.1-asr-flash-streaming`，HTTP 用 `qwen-audio-3.1-asr-flash`。
 - TTS：`qwen-audio-3.1-tts-flash`，`voice` 以账号可用音色为准（示例配置用占位 `YOUR_VOICE_ID`）。`sample_rate` 取 8000/16000/22050/24000/44100/48000，HTTP TTS 还多一个 12000；`volume` 为 0–100，`rate`、`pitch` 为 0.5–2.0。
 - ASR 可选 `language_hints`（最多 4 个）和 `keep_dialect`；WS ASR 另有 `vad_model`（`near_meeting_16k` / `far_field_meeting_16k`）和 `max_sentence_silence`（200–6000 ms）。
-- LLM 使用 OpenAI 兼容地址，`protocol` 填 `openai`，模型名以控制台为准（示例为 `qwen-plus`）。
+- LLM 使用 OpenAI 兼容地址，`protocol` 填 `openai`，模型名以控制台为准（示例为 `qwen4-max`）。
 
 HTTP ASR 把整段录音封装成 WAV 后以 Base64 Data URI 提交，上游限制单条不超过 5 分钟；网关自身的 HTTP 请求体上限是 3 MiB，16 kHz 单声道约 98 秒，实际以这个为界。
 

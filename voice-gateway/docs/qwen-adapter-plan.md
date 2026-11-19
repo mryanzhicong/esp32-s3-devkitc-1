@@ -1,6 +1,6 @@
 # 千问（阿里云百炼）适配计划
 
-状态：步骤 1–7 已实施（2026-11-18），步骤 8 待服务器上用真实密钥验收。日期：2026-11-18。
+状态：全部完成（2026-11-19）。步骤 1–7 已实施；步骤 8 的百炼真实接口验证与设备端联调均已通过。
 
 ## 1. 目标与范围
 
@@ -288,9 +288,9 @@ class HttpTTSConfig(TTSBase):
   "api_key": "",
   "llm": {
     "protocol": "openai",
-    "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "base_url": "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
     "timeout_seconds": 60,
-    "options": {"model": "qwen-plus"}
+    "options": {"model": "qwen4-max"}
   },
   "stt": {
     "http": {
@@ -323,8 +323,8 @@ class HttpTTSConfig(TTSBase):
 }
 ```
 
-- 示例用旧域名，因为模板里不能写 `{WorkspaceId}` 占位符；README 说明怎么改成专属域名。
-- LLM 的 `qwen-plus` 是占位，模型名以控制台为准。
+- 示例用 `{WorkspaceId}` 占位符写专属域名，部署前必须替换；README 说明两种写法。
+- LLM 的 `qwen4-max` 是示例模型，以控制台可用模型为准。
 - 路由：`qwen.stt.http`、`qwen.stt.ws`、`qwen.tts.http`、`qwen.tts.ws`、`qwen.llm`。
 - 示例 `pipelines` 的调整：
   - `ws`：`qwen.stt.ws → deepseek.llm → qwen.tts.ws`，代替已停服的 SenseAudio。
@@ -412,11 +412,11 @@ class HttpTTSConfig(TTSBase):
 | 5 | 注册、示例配置、配置校验测试 | 配置测试通过，示例配置在三种模式下都能启动 |
 | 6 | 本地真实网络测试，HTTP 和 WS 端到端 | 端到端测试分别收到 `done` 和 WAV |
 | 7 | 更新 README | — |
-| 8 | 服务器上用真实密钥验证（需要你操作） | 见下 |
+| 8 | 服务器上用真实密钥验证（需要你操作） | 已通过：百炼真实接口 + 设备端联调（2026-11-19） |
 
 预计工作量：步骤 1–7 约一天，其中 HTTP 部分约增加三小时。
 
-步骤 1–7 已完成（2026-11-18），回归 137 passed；步骤 8 待服务器上用真实密钥执行。
+步骤 1–8 已完成：回归 137 passed；百炼真实接口验证（WS 与 HTTP 链路）和设备端联调于 2026-11-19 通过。
 
 步骤 8 在服务器上进行：
 
@@ -429,17 +429,17 @@ class HttpTTSConfig(TTSBase):
 
 | 项目 | 说明 | 处理 |
 | --- | --- | --- |
-| 账号与模型权限 | 模型需要在百炼控制台开通，音色以账号的可用列表为准 | 需要你确认 API Key、Workspace ID 和可用音色 |
-| 文档与实际行为不一致 | 没有真实密钥，只能按文档写模拟测试 | 用步骤 8 验证；有偏差时按实际日志调整 |
-| HTTP TTS 参数位置 | 参数表没有写清楚 `voice`、`format` 等字段放在顶层还是 `input` 内，curl 示例放在 `input` 内 | 按示例实现；实测返回参数错误时改到顶层 |
-| HTTP TTS SSE 中的错误格式 | 文档没有给出 SSE 流中途出错的事件示例 | 按 DashScope 通用错误格式（`code`、`message`）处理，实测后修正 |
+| 账号与模型权限 | 模型需要在百炼控制台开通，音色以账号的可用列表为准 | 已确认：API Key、模型和音色可用（2026-11-19） |
+| 文档与实际行为不一致 | 没有真实密钥，只能按文档写模拟测试 | 已用真实密钥验证，未发现需要按日志调整的偏差（2026-11-19） |
+| HTTP TTS 参数位置 | 参数表没有写清楚 `voice`、`format` 等字段放在顶层还是 `input` 内，curl 示例放在 `input` 内 | 已实测通过：参数放在 `input` 内（2026-11-19） |
+| HTTP TTS SSE 中的错误格式 | 文档没有给出 SSE 流中途出错的事件示例 | 按 DashScope 通用错误格式（`code`、`message`）处理；真实调用未触发中途错误，遇到偏差再修正 |
 | WS TTS 首段等待 | LLM 首个 token 可能超过 23 秒，上游会断开空闲连接 | 已实现：先拿到第一个文本块再建连，23 秒窗口从首块开始算 |
 | WS TTS 段间停顿 | 设备已开始播放后，如果 LLM 两次输出间隔超过 23 秒，上游仍会断开；设备可能在播了一半后收到 `UPSTREAM_CLOSED`，且不会重放已输出的部分 | 风险保留：段间不做硬截断，避免误伤生成较慢的正常回答（整轮已有 210 秒上限）；实测遇到后再加拉保活或更明确的错误提示 |
 | HTTP 模式下使用流式 ASR | 整段录音会快速连续发出，文档示例按 100 ms 实时节奏发送 | HTTP 模式默认用 `FileASR`；流式 ASR 只在 WS 模式使用 |
 | 服务端分句与网关分句叠加 | 服务端要等句子完整才合成，在逗号处切出的文本块可能不会立刻出声 | 不影响正确性；首包延迟以实测为准 |
 | Base64 体积 | HTTP ASR 的音频经 Base64 编码后约增大 33% | 16 kHz 单声道可提交约 98 秒（受网关 3 MiB 请求体上限限制），Base64 后约 4 MiB，远低于上游 5 分钟限制 |
 | 计费 | ASR 3.1 和 TTS 3.1 flash 按 Token 计费 | 部署前确认额度 |
-| 域名 | 旧域名可用，文档建议迁移到专属域名 | 示例用旧域名，部署时改成专属域名 |
+| 域名 | 旧域名可用，文档建议迁移到专属域名 | 示例用 `{WorkspaceId}` 占位符，部署时替换成实际工作空间 ID |
 
 ## 9. 回退
 

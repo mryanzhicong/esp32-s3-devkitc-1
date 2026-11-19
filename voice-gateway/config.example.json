@@ -2,7 +2,7 @@
   "server": {
     "host": "127.0.0.1",
     "port": 8766,
-    "mode": "all",
+    "mode": "both",
     "device_token": "CHANGE_THIS_TO_A_LONG_RANDOM_VALUE",
     "max_record_seconds": 15,
     "max_concurrent_turns": 2,
@@ -61,7 +61,7 @@
       "api_key": "",
       "llm": {
         "protocol": "openai",
-        "base_url": "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/responses",
+        "base_url": "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
         "timeout_seconds": 60,
         "options": {
           "model": "qwen4-max"
