@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="0; url=../firmware/main/web/index.html?mock=1">
+<title>手机管理页预览</title>
+<style>
+  :root { color-scheme: light dark; --bg:#0F2A33; --card:#1B4552; --text:#E6F4F6; --muted:#8FB3BB; --primary:#52D3DD; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#EAF3F4; --card:#FFFFFF; --text:#10262C; --muted:#5B7A82; --primary:#0E7C86; }
+  }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px; box-sizing:border-box;
+         background:var(--bg); color:var(--text);
+         font:16px/1.6 system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  main { width:min(460px,100%); background:var(--card); border-radius:12px; padding:20px; }
+  h1 { margin:0 0 12px; font-size:1.2rem; }
+  p { margin:0 0 12px; color:var(--muted); }
+  a { color:var(--primary); }
+  dl { display:grid; grid-template-columns:7em 1fr; gap:6px 12px; margin:16px 0 0; padding-top:12px;
+       border-top:1px solid color-mix(in srgb,var(--muted) 35%,transparent); font-size:.85rem; }
+  dt { color:var(--text); font-family:ui-monospace,Consolas,monospace; }
+  dd { margin:0; color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>手机管理页预览</h1>
+  <p>正在打开带模拟数据的管理页。若没有自动跳转，<a href="../firmware/main/web/index.html?mock=1">点此打开</a>。</p>
+  <p>预览页使用模拟数据，不需要连接设备；断线、保存失败和深浅色可在页面底部工具栏切换。</p>
+  <dl>
+    <dt>?clean=1</dt><dd>隐藏模拟工具栏</dd>
+    <dt>?theme=light</dt><dd>强制浅色主题（dark 为深色）</dd>
+    <dt>?font=large</dt><dd>模拟系统大字号</dd>
+    <dt>?offline=1</dt><dd>模拟与设备断开</dd>
+    <dt>?wifi=off</dt><dd>模拟未连接上游 Wi-Fi</dd>
+    <dt>?bars=2</dt><dd>模拟 2/4 信号强度</dd>
+    <dt>?gateway=http</dt><dd>模拟 HTTP 网关状态（默认 WebSocket）</dd>
+    <dt>?sound=off</dt><dd>模拟静音</dd>
+  </dl>
+</main>
+</body>
+</html>

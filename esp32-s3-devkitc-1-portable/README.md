@@ -7,7 +7,7 @@
 | 查看或编辑原理图、PCB | [嘉立创 EDA 原生工程](hardware/design/esp32-s3-devkitc-1-portable/esp32-s3-devkitc-1-portable.eprj3) |
 | 投板与采购 | [生产资料与工艺记录](hardware/fabrication/README.md)、[模块和连接件](docs/assembly.md#模块和连接件) |
 | 接线、装配和固定 | [接线与电源](docs/wiring.md)、[装配](docs/assembly.md)、[机械尺寸](docs/mechanical.md)、[引脚表](docs/pinmap.csv) |
-| 配置、编译与烧录 | [便携版固件说明](firmware/README.md) |
+| 配置、编译与烧录 | [便携版固件说明](firmware/README.md)、[手机管理页改版方案](docs/web-ui-redesign.md) |
 | 上电、联调和验证 | [首次上电](docs/bring-up.md)、[整机验收](docs/acceptance.md) |
 | 部署语音服务 | [共用网关](../voice-gateway/README.md) |
 

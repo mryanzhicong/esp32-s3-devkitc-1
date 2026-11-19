@@ -1,7 +1,11 @@
 #include "diagnostics/resources.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
+#include "esp_image_format.h"
+#include "esp_partition.h"
 #include "esp_timer.h"
+#include "nvs.h"
+#include <stdio.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -35,5 +39,41 @@ ResourceSnapshot ResourceMonitor::snapshot() {
   result.psramFree = heap_caps_get_free_size(psram);
   result.flashBytes = flashBytes;
   result.uptimeSeconds = now / 1000000;
+
+  // Partition usage changes slowly; sample once and keep it in the snapshot.
+  static bool partitionsReady = false;
+  if (!partitionsReady) {
+    partitionsReady = true;
+    const auto add = [&result](const char *label, uint32_t used, const esp_partition_t *partition) {
+      if (!partition || result.partitionCount >= 4) return;
+      auto &entry = result.partitions[result.partitionCount++];
+      snprintf(entry.label, sizeof(entry.label), "%s", label);
+      snprintf(entry.type, sizeof(entry.type), "%s/%s",
+               esp_partition_type_to_str(partition->type),
+               esp_partition_subtype_to_str(partition->subtype));
+      entry.offset = partition->address;
+      entry.used = used;
+      entry.total = partition->size;
+    };
+    const auto *nvsPartition = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
+    nvs_stats_t nvsStats{};
+    if (nvsPartition && nvs_get_stats("nvs", &nvsStats) == ESP_OK)
+      add("nvs", nvsStats.used_entries * 32, nvsPartition);
+    const auto *appPartition = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
+    if (appPartition) {
+      esp_partition_pos_t position{};
+      position.offset = appPartition->address;
+      position.size = appPartition->size;
+      esp_image_metadata_t metadata{};
+      uint32_t imageLength = 0;
+      const bool valid = esp_image_verify(ESP_IMAGE_VERIFY, &position, &imageLength, &metadata) == ESP_OK;
+      add("factory", valid ? imageLength : 0, appPartition);
+    }
+    const auto *storagePartition = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, "storage");
+    if (storagePartition) add("storage", 0, storagePartition);
+  }
   return result;
 }

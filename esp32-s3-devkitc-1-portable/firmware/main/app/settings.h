@@ -2,11 +2,11 @@
 #include <stdint.h>
 
 namespace Settings {
-constexpr uint8_t SCREEN_TIMEOUT_COUNT = 7;
-constexpr uint8_t SCREEN_TIMEOUT_OFF = 6;
+constexpr uint8_t SCREEN_TIMEOUT_COUNT = 8;
+constexpr uint8_t SCREEN_TIMEOUT_OFF = 7;
 constexpr uint8_t SCREEN_TIMEOUT_DEFAULT = 2;
 inline constexpr uint32_t SCREEN_TIMEOUT_MS[] = {
-    10000, 30000, 60000, 180000, 300000, 600000, 0};
+    15000, 30000, 60000, 120000, 300000, 600000, 1800000, 0};
 
 struct Values {
   uint8_t volume = 12;
@@ -18,11 +18,13 @@ struct Values {
   bool screenRotated = false;
   bool voiceEnabled = true;
   uint8_t gatewayProtocol = 1;  // 0: HTTPS, 1: WSS
+  uint8_t screenBrightness = 100;
 };
 
 enum class Key : uint8_t {
   Volume, ScreenTimeout, LightColor, LightBrightness,
-  SoundEnabled, LightEnabled, ScreenRotated, VoiceEnabled, GatewayProtocol, Count
+  SoundEnabled, LightEnabled, ScreenRotated, VoiceEnabled, GatewayProtocol,
+  ScreenBrightness, Count
 };
 
 struct Descriptor {

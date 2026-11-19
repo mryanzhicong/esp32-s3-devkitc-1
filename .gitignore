@@ -10,6 +10,7 @@ __pycache__/
 /esp32-s3-devkitc-1-*/firmware/build/
 /esp32-s3-devkitc-1-*/firmware/managed_components/
 /esp32-s3-devkitc-1-*/firmware/sdkconfig.old
+/esp32-s3-devkitc-1-*/firmware/main/web/*.gz
 /esp32-s3-devkitc-1-*/firmware/config.h
 /.vscode/
 /esp32-s3-devkitc-1-*/firmware/.vscode/

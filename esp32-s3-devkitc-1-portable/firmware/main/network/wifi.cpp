@@ -188,6 +188,52 @@ void WifiManager::onEvent(esp_event_base_t base, int32_t id, void *data) {
   if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) ipEvent = true;
   portEXIT_CRITICAL(&lock);
 }
+uint8_t WifiManager::savedNetworks(char (*out)[33], uint8_t capacity) {
+  const uint8_t count = database.count < capacity ? database.count : capacity;
+  for (uint8_t i = 0; i < count; ++i) {
+    memset(out[i], 0, 33);
+    strncpy(out[i], database.items[i].ssid, 32);
+  }
+  return count;
+}
+
+bool WifiManager::currentSsid(char *out, size_t size) {
+  if (!out || size < 2) return false;
+  wifi_config_t config{};
+  if (esp_wifi_get_config(WIFI_IF_STA, &config) != ESP_OK) return false;
+  const char *ssid = reinterpret_cast<const char *>(config.sta.ssid);
+  if (!ssid[0] || strlen(ssid) >= size) return false;
+  strncpy(out, ssid, size - 1);
+  out[size - 1] = 0;
+  return true;
+}
+
+bool WifiManager::forgetSaved(const char *ssid) {
+  if (!ssid || !ssid[0]) { say("NO SAVED NETWORK"); return false; }
+  const int index = savedIndex(ssid);
+  if (index < 0) { say("NO SAVED NETWORK"); return false; }
+  Database next = database;
+  for (uint8_t i = index; i + 1 < next.count; ++i) next.items[i] = next.items[i + 1];
+  memset(&next.items[next.count - 1], 0, sizeof(next.items[0]));
+  --next.count;
+  if (!persist(next)) { say("SAVE FAILED - TRY AGAIN"); return false; }
+  database = next;
+  wifi_config_t config{};
+  const bool current = esp_wifi_get_config(WIFI_IF_STA, &config) == ESP_OK &&
+      !strcmp(reinterpret_cast<const char *>(config.sta.ssid), ssid);
+  if (current) {
+    linked = false;
+    attempting = switching = false;
+    memset(&attempt, 0, sizeof(attempt));
+    esp_wifi_disconnect();
+    wifi_config_t empty{};
+    esp_wifi_set_config(WIFI_IF_STA, &empty);
+    lastAutomaticAt = uptime_ms();
+  }
+  say("SAVED NETWORK FORGOTTEN");
+  return true;
+}
+
 void WifiManager::update(uint32_t now) {
   bool start, gotIp, disconnected, scanned, connectRequest, scanRequest; uint8_t reason;
   Credential request{};

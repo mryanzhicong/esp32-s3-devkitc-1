@@ -1,0 +1,2211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0F2A33" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#EAF3F4" media="(prefers-color-scheme: light)">
+<title>便携语音设备</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0F2A33;
+  --card:#1B4552;
+  --card-2:#173D48;
+  --field:#12333D;
+  --line:#2A5A67;
+  --track:#12333D;
+  --text:#E6F4F6;
+  --muted:#8FB3BB;
+  --primary:#52D3DD;
+  --on-primary:#062A2E;
+  --good:#69E69D;
+  --warn:#FFA684;
+  --on-warn:#2A0F08;
+  --radius:12px;
+  --shadow:0 1px 2px rgba(0,0,0,.28);
+}
+@media (prefers-color-scheme:light){
+  :root:not([data-theme="dark"]){
+    color-scheme:light;
+    --bg:#EAF3F4;
+    --card:#FFFFFF;
+    --card-2:#F1F7F8;
+    --field:#F1F7F8;
+    --line:#D3E3E6;
+    --track:#DCEAEC;
+    --text:#10262C;
+    --muted:#5B7A82;
+    --primary:#0E7C86;
+    --on-primary:#FFFFFF;
+    --good:#1E8E5A;
+    --warn:#C2543A;
+    --on-warn:#FFFFFF;
+    --shadow:0 1px 2px rgba(16,38,44,.08);
+  }
+}
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#EAF3F4;
+  --card:#FFFFFF;
+  --card-2:#F1F7F8;
+  --field:#F1F7F8;
+  --line:#D3E3E6;
+  --track:#DCEAEC;
+  --text:#10262C;
+  --muted:#5B7A82;
+  --primary:#0E7C86;
+  --on-primary:#FFFFFF;
+  --good:#1E8E5A;
+  --warn:#C2543A;
+  --on-warn:#FFFFFF;
+  --shadow:0 1px 2px rgba(16,38,44,.08);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;
+  min-height:100vh;
+  min-height:100dvh;
+  padding-top:env(safe-area-inset-top);
+  background:var(--bg);
+  color:var(--text);
+  font:16px/1.55 system-ui,-apple-system,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  font-variant-numeric:tabular-nums;
+  -webkit-font-smoothing:antialiased;
+}
+h1,h2,p,dl,dd{margin:0}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.sprite{position:absolute;width:0;height:0;overflow:hidden}
+.icon{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+.icon.spinning{animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.banner{
+  position:sticky;
+  top:env(safe-area-inset-top);
+  z-index:20;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:10px calc(16px + env(safe-area-inset-right)) 10px calc(16px + env(safe-area-inset-left));
+  background:var(--warn);
+  color:var(--on-warn);
+  font-size:.9rem;
+  font-weight:550;
+}
+main{
+  max-width:480px;
+  margin:0 auto;
+  padding:8px calc(16px + env(safe-area-inset-right)) calc(110px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+}
+.page-title{font-size:1.25rem;font-weight:650;margin:8px 4px 4px}
+.card{
+  background:var(--card);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow);
+  padding:16px;
+  margin:12px 0;
+}
+.card h2,.card-head h2{font-size:.95rem;font-weight:650;color:var(--text);margin:0 0 12px}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.card-head h2{margin:0}
+.head-actions{display:flex;align-items:center;gap:8px}
+.muted{color:var(--muted)}
+.small{font-size:.82rem}
+.label{min-width:0}
+.dot{display:inline-block;flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.dot.ok{background:var(--good)}
+.dot.warn{background:var(--warn)}
+.dot.muted{background:var(--muted)}
+.hero{display:grid;grid-template-columns:auto auto auto;grid-template-rows:auto auto auto;align-items:center;justify-content:space-between;column-gap:24px;row-gap:2px;padding:20px 16px}
+.hero-main,.hero-meta,.hero-status,.hero-ai,.hero-wifi,.conn-line{display:contents}
+.clock{grid-column:1;grid-row:1;font-size:2.75rem;line-height:1.05;font-weight:600;letter-spacing:.01em;font-variant-numeric:tabular-nums}
+.hero-meta{display:contents;color:var(--muted);font-size:.85rem}
+.hero-meta #clockDate{grid-column:1;grid-row:2;white-space:nowrap}
+.hero-meta .ntp{grid-column:1;grid-row:3;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.hero-ai .ai-big{grid-column:2;grid-row:1;justify-self:center;width:52px;height:52px;color:var(--primary)}
+.hero-ai-label{grid-column:2;grid-row:2;text-align:center;font-size:.85rem;color:var(--muted);white-space:nowrap}
+.hero-ai-state{grid-column:2;grid-row:3;text-align:center;font-size:.78rem;color:var(--muted);white-space:nowrap}
+.wifi-badge{grid-column:3;grid-row:1;justify-self:center;position:relative;display:inline-flex;width:52px;height:52px;color:var(--muted)}
+#connName{grid-column:3;grid-row:2;text-align:center;font-size:.85rem;color:var(--muted);white-space:nowrap}
+#connSignalText{grid-column:3;grid-row:3;text-align:center;font-size:.78rem;color:var(--muted);white-space:nowrap}
+.wifi-badge .wifi-big{width:52px;height:52px}
+.wifi-badge .wifi-arc{opacity:.22;transition:opacity .2s}
+.wifi-badge .wifi-dot{opacity:1}
+.wifi-badge[data-bars="1"] .wifi-arc-1,
+.wifi-badge[data-bars="2"] .wifi-arc-1,
+.wifi-badge[data-bars="3"] .wifi-arc-1,
+.wifi-badge[data-bars="3"] .wifi-arc-2,
+.wifi-badge[data-bars="4"] .wifi-arc-1,
+.wifi-badge[data-bars="4"] .wifi-arc-2,
+.wifi-badge[data-bars="4"] .wifi-arc-3{opacity:1}
+.wifi-badge[data-bars="1"]{color:var(--warn)}
+.wifi-badge[data-bars="2"]{color:#F0A568}
+.wifi-badge[data-bars="3"],
+.wifi-badge[data-bars="4"]{color:var(--good)}
+.wifi-badge.off{color:var(--muted)}
+.wifi-badge.off .wifi-arc{opacity:1}
+.wifi-slash{position:absolute;left:50%;top:50%;width:58px;height:2px;border-radius:2px;background:var(--warn);transform:translate(-50%,-50%) rotate(45deg);pointer-events:none}
+.conn-line{display:contents}
+@media (max-width:380px){
+  .hero-wifi{flex-basis:100%;max-width:100%;margin-left:0}
+}
+.scales{margin:0 0 10px;padding:0 0 2px;border-bottom:1px solid var(--line)}
+.scale{padding:10px 0 6px}
+.scale + .scale{border-top:1px solid var(--line)}
+.scale-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.scale-head .label{font-size:.8rem;color:var(--muted)}
+.scale-value{font-size:1.08rem;font-weight:600;font-variant-numeric:tabular-nums}
+.scale-track{position:relative;height:8px;margin:10px 0 0;border-radius:4px;background:var(--track)}
+.scale-fill{position:absolute;left:0;top:0;height:100%;width:0;border-radius:4px;background:var(--accent,var(--primary));transition:width .3s}
+.scale-mark{position:absolute;top:-6px;left:0;width:2px;height:20px;border-radius:1px;background:var(--text);transform:translateX(-1px);transition:left .3s}
+.scale-ticks{position:relative;height:1.5em;margin-top:9px;color:var(--muted);font-size:.66rem;font-variant-numeric:tabular-nums}
+.scale-ticks span{position:absolute;top:4px;transform:translateX(-50%);white-space:nowrap}
+.scale-lines{position:absolute;left:0;top:-9px;width:100%;height:9px;color:var(--muted);opacity:.75;overflow:visible;pointer-events:none}
+.scale-lines path{fill:none;stroke:currentColor;stroke-width:1;vector-effect:non-scaling-stroke;shape-rendering:crispEdges}
+.scale.temp{--accent:#F0A568}
+.scale.hum{--accent:#63D4DC}
+.row{display:flex;align-items:center;gap:12px;min-height:44px}
+.row + .row{border-top:1px solid var(--line)}
+.row .label{flex:1}
+.row .muted{text-align:right;overflow-wrap:anywhere}
+.row.no-line{border-top:0}
+.range-row{
+  display:grid;
+  grid-template-columns:4.6em minmax(0,1fr) 3.2em 1.2em;
+  align-items:center;
+  gap:10px;
+  min-height:52px;
+}
+.range-row .label{font-size:.92rem}
+.slider-field{position:relative;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px;padding:8px 0;border:1px solid var(--line);border-radius:14px;background:var(--field)}
+.slider-field + .slider-field{margin-top:8px}
+.slider-field .label{text-align:center;white-space:nowrap}
+.slider-field .out{text-align:center}
+.slider-field input[type=range]{grid-column:2/4;width:100%}
+.slider-field .save-fb{position:absolute;right:4px;top:50%;transform:translateY(-50%)}
+.slider-field input[type=range]::-webkit-slider-thumb{border-color:var(--field)}
+.slider-field input[type=range]::-moz-range-thumb{border-color:var(--field)}
+.out{font-size:.9rem;text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
+.save-fb{display:inline-block;width:1.2em;text-align:center;font-size:.9rem;color:var(--good)}
+.save-fb.saving::before{
+  content:"";
+  display:inline-block;
+  width:14px;
+  height:14px;
+  border:2px solid var(--line);
+  border-top-color:var(--primary);
+  border-radius:50%;
+  animation:spin .8s linear infinite;
+  vertical-align:-2px;
+}
+.save-fb.ok{color:var(--good)}
+.save-fb.error{color:var(--warn)}
+.switch-row{display:flex;align-items:center;gap:12px;min-height:52px}
+.switch-row .label{flex:1}
+.switch-row + .switch-row,.range-row + .switch-row,.switch-row + .range-row{border-top:1px solid var(--line)}
+@media (max-width:420px){
+  .hero{grid-template-columns:1fr 1fr;column-gap:16px}
+  .clock,.hero-meta #clockDate,.hero-meta .ntp{grid-column:1/-1}
+  .clock{grid-row:1}
+  .hero-meta #clockDate{grid-row:2}
+  .hero-meta .ntp{grid-row:3}
+  .hero-ai .ai-big{grid-column:1;grid-row:4}
+  .hero-ai-label{grid-column:1;grid-row:5}
+  .hero-ai-state{grid-column:1;grid-row:6}
+  .wifi-badge{grid-column:2;grid-row:4}
+  #connName{grid-column:2;grid-row:5}
+  #connSignalText{grid-column:2;grid-row:6}
+}
+.quick-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:0;padding:10px 8px;border:1px solid var(--line);border-radius:14px;background:var(--field)}
+.quick{display:flex;flex-direction:column;align-items:center;gap:8px;min-height:92px;padding:6px 2px;border:0;border-radius:12px;background:transparent;color:var(--muted);text-decoration:none;font-size:.78rem;cursor:pointer}
+.quick .q-icon{display:flex;align-items:center;justify-content:center;width:56px;height:56px;border:1px solid var(--line);border-radius:50%;background:var(--field);color:var(--muted);transition:background .18s,color .18s,border-color .18s,box-shadow .18s}
+.quick .q-icon .icon{width:26px;height:26px}
+.quick .q-label{font-size:.78rem;color:var(--muted);white-space:nowrap}
+.quick[aria-pressed="true"] .q-icon,.quick.on .q-icon{background:var(--primary);border-color:var(--primary);color:var(--on-primary);box-shadow:0 0 0 4px color-mix(in srgb,var(--primary) 16%,transparent)}
+.quick[aria-pressed="true"] .q-label,.quick.on .q-label{color:var(--text)}
+.quick:disabled{opacity:.45;cursor:not-allowed}
+.quick:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+@media (max-width:380px){
+  .quick-grid{gap:4px}
+  .quick .q-icon{width:52px;height:52px}
+}
+input[type=range]{
+  -webkit-appearance:none;
+  appearance:none;
+  width:100%;
+  min-width:0;
+  height:44px;
+  margin:0;
+  background:transparent;
+  cursor:pointer;
+}
+input[type=range]::-webkit-slider-runnable-track{
+  height:6px;
+  border-radius:3px;
+  background:linear-gradient(90deg,var(--primary) var(--p,50%),var(--track) var(--p,50%));
+}
+input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none;
+  appearance:none;
+  width:22px;
+  height:22px;
+  margin-top:-8px;
+  border:2px solid var(--card);
+  border-radius:50%;
+  background:var(--primary);
+  box-shadow:0 0 0 1px var(--primary);
+}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:var(--track)}
+input[type=range]::-moz-range-progress{height:6px;border-radius:3px;background:var(--primary)}
+input[type=range]::-moz-range-thumb{width:22px;height:22px;border:2px solid var(--card);border-radius:50%;background:var(--primary)}
+input[type=range]:disabled{opacity:.45;cursor:not-allowed}
+.switch{position:relative;display:inline-flex;flex:0 0 auto;width:48px;height:44px;cursor:pointer}
+.switch input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}
+.switch .track{
+  position:absolute;
+  left:0;
+  right:0;
+  top:8px;
+  height:28px;
+  border:1px solid var(--line);
+  border-radius:999px;
+  background:var(--track);
+  transition:background .18s,border-color .18s;
+}
+.switch .track::after{
+  content:"";
+  position:absolute;
+  top:3px;
+  left:3px;
+  width:20px;
+  height:20px;
+  border-radius:50%;
+  background:var(--text);
+  transition:transform .18s,background .18s;
+}
+.switch input:checked + .track{background:var(--primary);border-color:var(--primary)}
+.switch input:checked + .track::after{transform:translateX(20px);background:var(--on-primary)}
+.switch input:focus-visible + .track{outline:2px solid var(--primary);outline-offset:2px}
+.switch input:disabled + .track{opacity:.45}
+.seg{
+  display:flex;
+  gap:4px;
+  padding:4px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--field);
+}
+.seg label{position:relative;flex:1;min-width:0;cursor:pointer}
+.seg input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.seg span{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  width:100%;
+  min-height:44px;
+  padding:6px 8px;
+  border-radius:8px;
+  color:var(--muted);
+  font-size:.88rem;
+  text-align:center;
+  overflow-wrap:anywhere;
+}
+.seg input:checked + span{background:var(--primary);color:var(--on-primary);font-weight:600}
+.seg input:focus-visible + span{outline:2px solid var(--primary);outline-offset:2px}
+.seg input:disabled + span{opacity:.5}
+.field{margin:12px 0}
+.field-label{display:block;font-size:.86rem;color:var(--muted);margin:0 0 8px}
+.field-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.field-head .field-label{margin:0}
+.chips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.chip{
+  min-height:44px;
+  padding:6px 8px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--field);
+  color:var(--muted);
+  font-size:.86rem;
+}
+.chip[aria-pressed="true"]{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:600}
+.chip:disabled{opacity:.45;cursor:not-allowed}
+.swatches{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;padding:10px 8px;border:1px solid var(--line);border-radius:14px;background:var(--field)}
+.swatch{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  height:44px;
+  padding:0;
+  border:0;
+  border-radius:50%;
+  background:transparent;
+}
+.swatch i{
+  display:block;
+  width:26px;
+  height:26px;
+  border:1px solid rgba(0,0,0,.25);
+  border-radius:50%;
+  background:var(--c);
+  box-shadow:0 0 0 1px transparent;
+  transition:box-shadow .15s;
+}
+.swatch[aria-pressed="true"]{background:transparent}
+.swatch[aria-pressed="true"] i{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--primary)}
+.swatch:disabled{opacity:.45;cursor:not-allowed}
+.input{
+  width:100%;
+  min-height:44px;
+  padding:10px 12px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--field);
+  color:var(--text);
+  font-size:1rem;
+}
+.input:disabled{opacity:.5}
+.input-wrap{display:flex;gap:8px}
+.input-wrap .input{flex:1;min-width:0}
+.btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  min-height:44px;
+  padding:8px 14px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--field);
+  color:var(--text);
+  font-size:.92rem;
+  font-weight:600;
+}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.btn.ghost{background:transparent}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.block{width:100%;margin-top:12px}
+.btn .icon{width:18px;height:18px}
+.spin{
+  display:inline-block;
+  width:15px;
+  height:15px;
+  border:2px solid currentColor;
+  border-right-color:transparent;
+  border-radius:50%;
+  animation:spin .8s linear infinite;
+}
+.status{display:flex;align-items:center;gap:8px;min-height:28px;font-size:.9rem;overflow-wrap:anywhere}
+.hint{margin-top:8px;color:var(--muted);font-size:.78rem;overflow-wrap:anywhere}
+.error-text{min-height:1.2em;margin-top:4px;color:var(--warn);font-size:.84rem;overflow-wrap:anywhere}
+.net-list{margin-top:8px;border-top:1px solid var(--line)}
+.net-badge{font-size:.72rem;color:var(--muted);white-space:nowrap}
+.net-badge.connected{color:var(--good)}
+.net-badge.saved{color:var(--primary)}
+.btn.danger{color:var(--warn)}
+.net-item{border-bottom:1px solid var(--line)}
+.net-row{
+  display:grid;
+  grid-template-columns:24px minmax(0,1fr) auto 18px;
+  align-items:center;
+  gap:10px;
+  width:100%;
+  min-height:54px;
+  padding:6px 2px;
+  border:0;
+  background:transparent;
+  text-align:left;
+}
+.net-name{font-size:.95rem;overflow-wrap:anywhere}
+.net-rssi{font-size:.72rem;color:var(--muted)}
+.net-row .chev{width:18px;height:18px;color:var(--muted);transition:transform .18s;justify-self:end}
+.net-row[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.net-panel{display:grid;gap:8px;padding:4px 2px 12px}
+.net-panel .input{font-size:1rem}
+.net-empty{padding:16px 2px;color:var(--muted);font-size:.9rem}
+.icon-wrap{display:flex;align-items:center;justify-content:center;color:var(--primary)}
+.sig{display:flex;align-items:flex-end;gap:2px;height:18px}
+.sig i{display:block;width:4px;border-radius:1px;background:var(--line)}
+.sig i:nth-child(1){height:5px}
+.sig i:nth-child(2){height:9px}
+.sig i:nth-child(3){height:13px}
+.sig i:nth-child(4){height:17px}
+.sig i.on{background:var(--primary)}
+.metrics{display:flex;flex-direction:column}
+.metric{padding:10px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.metric:first-child{border-top:0}
+.metric-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.metric-label{color:var(--muted);font-size:.85rem}
+.metric-value{text-align:right;font-variant-numeric:tabular-nums;font-size:.85rem;white-space:nowrap}
+.metric-duo{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:10px 0}
+.metric-duo .metric{padding:0;border:0}
+.metric-flash{padding-bottom:0}
+.metric .bar{flex:none;width:100%;height:8px}
+.flash-parts{overflow-x:auto;padding:10px 0 0}
+.part-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,.8fr);gap:6px;align-items:center;width:100%;min-width:35em;font-size:.7rem;font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap;text-align:left}
+.part-row span:nth-child(n+3){text-align:right}
+.part-head{color:var(--muted);padding-bottom:4px;border-bottom:1px solid var(--line)}
+.part-row + .part-row{padding-top:4px}
+.bar{height:8px;border-radius:4px;background:var(--track);overflow:hidden;flex:1;min-width:60px}
+.bar span{display:block;height:100%;width:0;background:var(--primary);transition:width .3s}
+.bar span.high{background:var(--warn)}
+details summary{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  min-height:44px;
+  list-style:none;
+  cursor:pointer;
+  font-weight:600;
+}
+details summary::-webkit-details-marker{display:none}
+details summary::marker{content:""}
+details summary .icon{width:16px;height:16px;color:var(--muted);transition:transform .18s}
+details[open] summary .icon{transform:rotate(90deg)}
+.diag{
+  display:grid;
+  grid-template-columns:6.2em minmax(0,1fr);
+  gap:8px 12px;
+  margin-top:8px;
+  padding-top:12px;
+  border-top:1px solid var(--line);
+  font-size:.82rem;
+}
+.diag dt{color:var(--muted)}
+.diag dd{overflow-wrap:anywhere}
+.tabbar{
+  position:fixed;
+  left:0;
+  right:0;
+  bottom:0;
+  z-index:25;
+  padding-bottom:env(safe-area-inset-bottom);
+  border-top:1px solid var(--line);
+  background:var(--card);
+}
+.tabbar-inner{
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:4px;
+  max-width:480px;
+  margin:0 auto;
+  padding:6px 8px;
+}
+.tab{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:3px;
+  min-height:54px;
+  border-radius:10px;
+  color:var(--muted);
+  font-size:.72rem;
+  text-decoration:none;
+}
+.tab .icon{width:22px;height:22px}
+.tab.active{color:var(--primary);background:var(--field)}
+.tab.active .icon{stroke-width:2.2}
+.toast{
+  position:fixed;
+  left:50%;
+  bottom:calc(86px + env(safe-area-inset-bottom));
+  z-index:40;
+  max-width:calc(100vw - 40px);
+  padding:10px 14px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--card);
+  color:var(--text);
+  box-shadow:0 6px 24px rgba(0,0,0,.3);
+  font-size:.9rem;
+  overflow-wrap:anywhere;
+  pointer-events:none;
+  opacity:0;
+  visibility:hidden;
+  transform:translate(-50%,12px);
+  transition:opacity .18s,transform .18s,visibility .18s;
+}
+.toast.show{opacity:1;visibility:visible;transform:translate(-50%,0)}
+.toast.error{border-color:var(--warn)}
+.mockbar{
+  position:fixed;
+  left:10px;
+  bottom:calc(86px + env(safe-area-inset-bottom));
+  z-index:35;
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px;
+  max-width:calc(100vw - 20px);
+  padding:6px;
+  border:1px dashed var(--line);
+  border-radius:10px;
+  background:var(--card);
+  box-shadow:var(--shadow);
+}
+.mockbar button{
+  min-height:32px;
+  padding:4px 8px;
+  border:1px solid var(--line);
+  border-radius:7px;
+  background:var(--field);
+  color:var(--muted);
+  font-size:.7rem;
+}
+.mockbar .tag{padding:4px 2px;color:var(--muted);font-size:.65rem}
+.skeleton .sk{
+  height:14px;
+  margin:10px 0;
+  border-radius:7px;
+  background:linear-gradient(90deg,var(--card-2),var(--line),var(--card-2));
+  background-size:200% 100%;
+  animation:shimmer 1.3s linear infinite;
+}
+.sk.w25{width:25%}
+.sk.w30{width:30%}
+.sk.w35{width:35%}
+.sk.w40{width:40%}
+.sk.w45{width:45%}
+.sk.w50{width:50%}
+.sk.w55{width:55%}
+.sk.w60{width:60%}
+.sk.w70{width:70%}
+.sk.w75{width:75%}
+.sk.w80{width:80%}
+.sk.w85{width:85%}
+@keyframes shimmer{to{background-position:-200% 0}}
+.view:not([data-loaded]) .real{display:none}
+.view[data-loaded] .skeleton{display:none}
+#lightCard.dim .swatches,#lightCard.dim .range-row{opacity:.55}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{
+    animation-duration:.001ms!important;
+    animation-iteration-count:1!important;
+    transition-duration:.001ms!important;
+  }
+}
+</style>
+</head>
+<body>
+<div id="offlineBanner" class="banner" role="alert" hidden>
+  <svg class="icon" aria-hidden="true"><use href="#i-warn"></use></svg>
+  <span>与设备的连接已断开，正在重试…</span>
+</div>
+
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.7 12 4l9 6.7V20h-6v-5H9v5H3z"></path></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h5M13 7h7M4 17h7M15 17h5"></path><circle cx="11" cy="7" r="2"></circle><circle cx="13" cy="17" r="2"></circle></symbol>
+  <symbol id="i-network" viewBox="0 0 24 24"><path d="M3 9a13 13 0 0 1 18 0M6 12.5a8.5 8.5 0 0 1 12 0M9 16a4.5 4.5 0 0 1 6 0M12 19h.01"></path></symbol>
+  <symbol id="i-device" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"></rect><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"></path></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3"></path><path d="M20 4v7h-7"></path></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12z"></path><circle cx="12" cy="12" r="2.5"></circle></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"></path></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"></path></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19z"></path><path d="M12 9v5M12 17.2v.1"></path></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"></path></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"></path><path d="M3 3l18 18"></path></symbol>
+  <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"></path><path d="M12 3a6 6 0 0 0-4 10c.7.8 1 1.5 1 3h6c0-1.5.3-2.2 1-3a6 6 0 0 0-4-10z"></path></symbol>
+</svg>
+
+<main id="main">
+  <section id="view-home" class="view" aria-labelledby="home-title">
+    <h1 id="home-title" class="sr-only">首页</h1>
+    <div class="skeleton" aria-hidden="true">
+      <div class="card"><div class="sk w30"></div><div class="sk w55"></div></div>
+      <div class="card"><div class="sk w45"></div><div class="sk w70"></div><div class="sk w60"></div></div>
+      <div class="card"><div class="sk w35"></div><div class="sk w80"></div><div class="sk w80"></div></div>
+    </div>
+    <div class="real">
+      <section class="card hero">
+        <div class="hero-main">
+          <div class="clock" id="clockTime">--:--</div>
+          <div class="hero-meta">
+            <span id="clockDate">正在读取时间…</span>
+            <span class="ntp"><span class="dot muted" id="ntpDot"></span><span id="ntpText">NTP</span></span>
+          </div>
+        </div>
+        <div class="hero-status">
+          <div class="hero-ai">
+            <svg class="icon ai-big" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"></use></svg>
+            <div class="hero-ai-label">AI 语音</div>
+            <div class="hero-ai-state" id="voiceState">—</div>
+          </div>
+          <div class="hero-wifi">
+          <div class="wifi-badge off" id="connBadge" data-bars="0">
+            <svg class="icon wifi-big" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-network"></use></svg>
+            <span class="wifi-slash" id="connSlash" hidden></span>
+          </div>
+          <div class="conn-line">
+            <span id="connName">未连接</span>
+            <span id="connSignalText">—</span>
+          </div>
+          </div>
+        </div>
+      </section>
+      <section class="card">
+        <div class="scales">
+          <div class="scale temp">
+            <div class="scale-head"><span class="label">温度</span><span class="scale-value" id="temp">—</span></div>
+            <div class="scale-track"><span class="scale-fill" id="tempBar"></span><span class="scale-mark" id="tempMark" hidden></span></div>
+            <div class="scale-ticks" aria-hidden="true">
+              <svg class="scale-lines" viewBox="0 0 100 9" preserveAspectRatio="none" aria-hidden="true">
+                <path vector-effect="non-scaling-stroke" shape-rendering="crispEdges" d="M0 9V2M4 9V4M8 9V4M12 9V4M16 9V4M20 9V2M24 9V4M28 9V4M32 9V4M36 9V4M40 9V2M44 9V4M48 9V4M52 9V4M56 9V4M60 9V2M64 9V4M68 9V4M72 9V4M76 9V4M80 9V2M84 9V4M88 9V4M92 9V4M96 9V4M100 9V2"></path>
+              </svg>
+              <span style="left:0%">-10</span><span style="left:20%">0</span><span style="left:40%">10</span><span style="left:60%">20</span><span style="left:80%">30</span><span style="left:100%">40</span>
+            </div>
+          </div>
+          <div class="scale hum">
+            <div class="scale-head"><span class="label">湿度</span><span class="scale-value" id="humidity">—</span></div>
+            <div class="scale-track"><span class="scale-fill" id="humidityBar"></span><span class="scale-mark" id="humidityMark" hidden></span></div>
+            <div class="scale-ticks" aria-hidden="true">
+              <svg class="scale-lines" viewBox="0 0 100 9" preserveAspectRatio="none" aria-hidden="true">
+                <path vector-effect="non-scaling-stroke" shape-rendering="crispEdges" d="M0 9V2M5 9V4M10 9V4M15 9V4M20 9V2M25 9V4M30 9V4M35 9V4M40 9V2M45 9V4M50 9V4M55 9V4M60 9V2M65 9V4M70 9V4M75 9V4M80 9V2M85 9V4M90 9V4M95 9V4M100 9V2"></path>
+              </svg>
+              <span style="left:0%">0</span><span style="left:20%">20</span><span style="left:40%">40</span><span style="left:60%">60</span><span style="left:80%">80</span><span style="left:100%">100</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>快捷控制</h2>
+        <div class="quick-grid">
+          <a class="quick" id="v-wifi" href="#network" aria-label="Wi-Fi 设置">
+            <span class="q-icon"><svg class="icon" aria-hidden="true"><use href="#i-network"></use></svg></span>
+            <span class="q-label">Wi-Fi</span>
+          </a>
+          <button class="quick" type="button" id="v-ai" data-key="voice" aria-pressed="false" aria-label="AI 语音">
+            <span class="q-icon"><svg class="icon" aria-hidden="true"><use href="#i-mic"></use></svg></span>
+            <span class="q-label">AI</span>
+          </button>
+          <button class="quick" type="button" id="v-sound" data-key="sound" aria-pressed="false" aria-label="静音">
+            <span class="q-icon"><svg class="icon" aria-hidden="true"><use href="#i-mute"></use></svg></span>
+            <span class="q-label">静音</span>
+          </button>
+          <button class="quick" type="button" id="v-light" data-key="light" aria-pressed="false" aria-label="RGB 灯">
+            <span class="q-icon"><svg class="icon" aria-hidden="true"><use href="#i-bulb"></use></svg></span>
+            <span class="q-label">RGB</span>
+          </button>
+        </div>
+        <div class="range-row slider-field">
+          <label class="label" for="homeVolume">音量</label>
+          <input id="homeVolume" type="range" min="0" max="100" step="1" value="0" data-key="volume" aria-label="音量">
+          <output class="out" id="homeVolumeVal" for="homeVolume">—</output>
+          <span class="save-fb" data-fb="volume"></span>
+        </div>
+        <div class="range-row slider-field">
+          <label class="label" for="screenBrightness">屏幕亮度</label>
+          <input id="screenBrightness" type="range" min="0" max="100" step="1" value="0" data-key="screenBrightness" aria-label="屏幕亮度">
+          <output class="out" id="screenBrightnessVal" for="screenBrightness">—</output>
+          <span class="save-fb" data-fb="screenBrightness"></span>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <section id="view-settings" class="view" aria-labelledby="settings-title" hidden>
+    <h1 id="settings-title" class="page-title">设置</h1>
+    <div class="skeleton" aria-hidden="true">
+      <div class="card"><div class="sk w35"></div><div class="sk w80"></div><div class="sk w70"></div></div>
+      <div class="card"><div class="sk w30"></div><div class="sk w75"></div><div class="sk w85"></div></div>
+      <div class="card"><div class="sk w25"></div><div class="sk w60"></div></div>
+    </div>
+    <div class="real">
+      <section class="card">
+        <h2>AI 网关</h2>
+        <div class="field">
+          <div class="field-head"><span class="field-label">AI 网关协议</span><span class="save-fb" data-fb="gatewayProtocol"></span></div>
+          <div class="seg" role="radiogroup" aria-label="AI 网关协议">
+            <label><input type="radio" name="gateway" value="0" data-key="gatewayProtocol"><span>HTTP</span></label>
+            <label><input type="radio" name="gateway" value="1" data-key="gatewayProtocol"><span>WebSocket</span></label>
+          </div>
+          <p class="hint">HTTP 模式使用 HTTPS 地址，WebSocket 模式使用 WSS 地址。</p>
+        </div>
+      </section>
+      <section class="card">
+        <h2>屏幕显示</h2>
+        <div class="field">
+          <div class="field-head"><span class="field-label">屏幕旋转</span><span class="save-fb" data-fb="rotate"></span></div>
+          <div class="seg" role="radiogroup" aria-label="屏幕旋转">
+            <label><input type="radio" name="rotate" value="0" data-key="rotate"><span>0°</span></label>
+            <label><input type="radio" name="rotate" value="1" data-key="rotate"><span>180°</span></label>
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-head"><span class="field-label">背光关闭时间</span><span class="save-fb" data-fb="backlight"></span></div>
+          <div class="chips" id="backlightChips" role="group" aria-label="背光关闭时间"></div>
+        </div>
+      </section>
+      <section class="card" id="lightCard">
+        <div class="card-head">
+          <h2>RGB 灯</h2>
+          <div class="head-actions">
+            <span class="save-fb" data-fb="light"></span>
+            <label class="switch"><input id="light" type="checkbox" role="switch" data-key="light" aria-label="RGB 灯"><span class="track"></span></label>
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-head"><span class="field-label">颜色</span><span class="save-fb" data-fb="lightColor"></span></div>
+          <div class="swatches" id="settingsColors" role="group" aria-label="RGB 灯颜色"></div>
+        </div>
+        <div class="range-row slider-field">
+          <label class="label" for="brightness">亮度</label>
+          <input id="brightness" type="range" min="0" max="100" step="1" value="0" data-key="lightBrightness" aria-label="RGB 亮度">
+          <output class="out" id="brightnessVal" for="brightness">—</output>
+          <span class="save-fb" data-fb="lightBrightness"></span>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <section id="view-network" class="view" aria-labelledby="network-title" hidden>
+    <h1 id="network-title" class="page-title">网络</h1>
+    <div class="skeleton" aria-hidden="true">
+      <div class="card"><div class="sk w30"></div><div class="sk w85"></div><div class="sk w75"></div><div class="sk w80"></div></div>
+      <div class="card"><div class="sk w40"></div><div class="sk w70"></div></div>
+    </div>
+    <div class="real">
+      <section class="card">
+        <div class="card-head">
+          <h2>Wi-Fi</h2>
+          <button id="scanBtn" class="btn ghost" type="button" data-write>
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>扫描</span>
+          </button>
+        </div>
+        <p class="status" id="wifiStatus" aria-live="polite"><span class="dot muted" id="wifiDot"></span><span id="wifiText">正在读取…</span></p>
+        <div id="netList" class="net-list"></div>
+      </section>
+      <section class="card">
+        <h2>设备热点</h2>
+        <label class="field-label" for="apAddress">管理地址</label>
+        <input id="apAddress" class="input" inputmode="decimal" maxlength="15" autocomplete="off" data-write>
+        <div class="field">
+          <span class="field-label">连接密码</span>
+          <div class="seg" role="radiogroup" aria-label="热点密码模式">
+            <label><input type="radio" name="apmode" value="keep" data-write checked><span>保留</span></label>
+            <label><input type="radio" name="apmode" value="random" data-write><span>每次随机</span></label>
+            <label><input type="radio" name="apmode" value="fixed" data-write><span>固定</span></label>
+          </div>
+        </div>
+        <div class="field" id="apKeyRow" hidden>
+          <label class="field-label" for="apKey">固定密码（8–63 位）</label>
+          <div class="input-wrap">
+            <input id="apKey" class="input" type="password" minlength="8" maxlength="63" autocomplete="new-password" data-write>
+            <button id="apKeyToggle" class="btn ghost" type="button" aria-label="显示密码">
+              <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+            </button>
+          </div>
+        </div>
+        <button id="apSave" class="btn primary block" type="button" data-write>保存热点设置</button>
+        <p class="hint">保存后重启设备生效；管理地址以屏幕显示为准。</p>
+        <p class="error-text" id="apError" role="status"></p>
+      </section>
+    </div>
+  </section>
+
+  <section id="view-device" class="view" aria-labelledby="device-title" hidden>
+    <h1 id="device-title" class="page-title">设备</h1>
+    <div class="skeleton" aria-hidden="true">
+      <div class="card"><div class="sk w30"></div><div class="sk w80"></div><div class="sk w75"></div><div class="sk w85"></div></div>
+      <div class="card"><div class="sk w40"></div><div class="sk w60"></div></div>
+    </div>
+    <div class="real">
+      <section class="card">
+        <h2>系统资源</h2>
+        <div class="metrics">
+          <div class="metric-duo">
+            <div class="metric">
+              <div class="metric-head"><span class="metric-label">CPU0</span><span class="metric-value" id="cpu0Value">—</span></div>
+              <div class="bar"><span id="cpu0Bar"></span></div>
+            </div>
+            <div class="metric">
+              <div class="metric-head"><span class="metric-label">CPU1</span><span class="metric-value" id="cpu1Value">—</span></div>
+              <div class="bar"><span id="cpu1Bar"></span></div>
+            </div>
+          </div>
+          <div class="metric">
+            <div class="metric-head"><span class="metric-label">RAM</span><span class="metric-value" id="ramValue">—</span></div>
+            <div class="bar"><span id="ramBar"></span></div>
+          </div>
+          <div class="metric">
+            <div class="metric-head"><span class="metric-label">PSRAM</span><span class="metric-value" id="psramValue">—</span></div>
+            <div class="bar"><span id="psramBar"></span></div>
+          </div>
+          <div class="metric metric-flash">
+            <div class="metric-head"><span class="metric-label">Flash</span><span class="metric-value" id="flashValue">—</span></div>
+            <div class="flash-parts" id="flashParts"></div>
+          </div>
+        </div>
+      </section>
+      <section class="card">
+        <h2>时钟与运行</h2>
+        <div class="row"><span class="dot muted" id="rtcDot"></span><span class="label">RTC</span><span class="muted" id="rtcText">—</span></div>
+        <div class="row"><span class="dot muted" id="deviceNtpDot"></span><span class="label">NTP</span><span class="muted" id="deviceNtpText">—</span></div>
+        <div class="row no-line"><span class="label">运行时长</span><span id="uptime">—</span></div>
+      </section>
+      <section class="card">
+        <details>
+          <summary>诊断信息 <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+          <dl class="diag">
+            <dt>设置结果</dt><dd id="resultValue">—</dd>
+            <dt>Wi-Fi 日志</dt><dd id="logWifi">—</dd>
+            <dt>时钟日志</dt><dd id="logClock">—</dd>
+            <dt>SHT41 日志</dt><dd id="logSht41">—</dd>
+            <dt>麦克风日志</dt><dd id="logMicrophone">—</dd>
+          </dl>
+        </details>
+      </section>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar" aria-label="主导航">
+  <div class="tabbar-inner">
+    <a class="tab" href="#home" data-tab="home"><svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg><span>首页</span></a>
+    <a class="tab" href="#settings" data-tab="settings"><svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg><span>设置</span></a>
+    <a class="tab" href="#network" data-tab="network"><svg class="icon" aria-hidden="true"><use href="#i-network"></use></svg><span>网络</span></a>
+    <a class="tab" href="#device" data-tab="device"><svg class="icon" aria-hidden="true"><use href="#i-device"></use></svg><span>设备</span></a>
+  </div>
+</nav>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="mockbar" class="mockbar" hidden>
+  <span class="tag">模拟</span>
+  <button type="button" data-mock="offline">断线</button>
+  <button type="button" data-mock="fail">下次保存失败</button>
+  <button type="button" data-mock="theme">浅色</button>
+  <button type="button" data-mock="reload">重新加载</button>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (selector, root) { return (root || document).querySelector(selector); };
+  var $$ = function (selector, root) { return Array.prototype.slice.call((root || document).querySelectorAll(selector)); };
+  var el = function (id) { return document.getElementById(id); };
+
+  var TABS = ['home', 'settings', 'network', 'device'];
+  var TITLES = { home: '首页', settings: '设置', network: '网络', device: '设备' };
+  var COLORS = [
+    { name: '红', rgb: '255, 0, 0' },
+    { name: '橙', rgb: '255, 90, 0' },
+    { name: '黄', rgb: '255, 220, 0' },
+    { name: '绿', rgb: '0, 255, 0' },
+    { name: '青', rgb: '0, 255, 255' },
+    { name: '蓝', rgb: '0, 0, 255' },
+    { name: '紫', rgb: '128, 0, 255' },
+    { name: '粉', rgb: '255, 0, 100' },
+    { name: '白', rgb: '255, 255, 255' }
+  ];
+  var BACKLIGHT = ['15 秒', '30 秒', '1 分钟', '2 分钟', '5 分钟', '10 分钟', '30 分钟', '常亮'];
+  var WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  var params = new URLSearchParams(location.search);
+  var MOCK = location.protocol === 'file:' || params.has('mock');
+
+  var state = {
+    token: '',
+    address: '',
+    message: '',
+    networks: [],
+    saved: [],
+    connected: '',
+    control: null,
+    settings: {},
+    limits: {},
+    pending: new Set(),
+    saveRevision: 0,
+    offline: false,
+    failures: 0,
+    scanning: false,
+    connecting: false,
+    hotspotSaving: false,
+    expanded: null,
+    drafts: {},
+    manualSsid: '',
+    manualPassword: '',
+    apMode: 'keep',
+    apDirty: false,
+    lastNetworksKey: ''
+  };
+
+  var mock = null;
+
+  function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+  function num(value) { return typeof value === 'number' && isFinite(value) ? value : null; }
+  function mib(bytes) {
+    var value = num(bytes);
+    if (value === null) return '—';
+    if (value < 1048576) return (value / 1024).toFixed(1) + ' KiB';
+    return (value / 1048576).toFixed(1) + ' MiB';
+  }
+  function bytesLength(value) { return new TextEncoder().encode(value).length; }
+  function escapeSelector(value) { return window.CSS && CSS.escape ? CSS.escape(value) : value.replace(/["\\]/g, '\\$&'); }
+
+  function parseDate(value) {
+    var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+    if (!match) return null;
+    var year = Number(match[1]);
+    var month = Number(match[2]);
+    var day = Number(match[3]);
+    var date = new Date(year, month - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+    return date;
+  }
+  function formatDate(value) {
+    var date = parseDate(value);
+    if (!date) return '日期未同步';
+    return (date.getMonth() + 1) + '月' + date.getDate() + '日 ' + WEEK[date.getDay()];
+  }
+  function formatUptime(seconds) {
+    var total = num(seconds);
+    if (total === null || total < 0) return '—';
+    total = Math.floor(total);
+    var days = Math.floor(total / 86400);
+    var hours = Math.floor((total % 86400) / 3600);
+    var minutes = Math.floor((total % 3600) / 60);
+    if (days) return days + ' 天 ' + hours + ' 小时';
+    if (hours) return hours + ' 小时 ' + minutes + ' 分';
+    if (minutes) return minutes + ' 分';
+    return total + ' 秒';
+  }
+  function signalBars(rssi) {
+    var value = num(rssi);
+    if (value === null) return 0;
+    return value >= -55 ? 4 : value >= -67 ? 3 : value >= -78 ? 2 : 1;
+  }
+  function homeBars(connected, rssi, signal) {
+    if (!connected) return 0;
+    var value = num(signal);
+    if (value !== null) return Math.max(0, Math.min(4, Math.round(value)));
+    return signalBars(rssi);
+  }
+
+  function wifiLabel(message) {
+    var text = message || '';
+    var upper = text.toUpperCase();
+    if (/^CONNECTED \/ PASSWORD SAVED/.test(upper)) return '已连接，密码已保存';
+    if (/^CONNECTED:/.test(upper)) return '已连接 ' + text.slice(10).trim();
+    if (/^CONNECTED/.test(upper)) return '已连接';
+    if (/^CONNECTING/.test(upper)) return '正在连接…';
+    if (/^SCANNING/.test(upper)) return '正在扫描…';
+    var failed = /^FAILED \(([^)]*)\)/.exec(text);
+    if (failed) return '连接失败（原因 ' + failed[1] + '），请检查密码';
+    if (/^FAILED/.test(upper)) return '连接失败，请检查密码';
+    if (/^DISCONNECTED/.test(upper)) return '已断开，请检查密码';
+    if (/^BUSY/.test(upper)) return '设备忙，请稍候';
+    if (/^SCAN FAILED/.test(upper)) return '扫描失败，请重试';
+    if (/^NO NETWORKS/.test(upper)) return '未发现网络';
+    if (/^SELECT NETWORK/.test(upper)) return '请选择网络';
+    if (/^NO SAVED NETWORK/.test(upper)) return '没有已保存的网络，请先配网';
+    if (/^SAVED NETWORK FORGOTTEN/.test(upper)) return '已忘记保存的网络';
+    if (/^WAITING FOR WI-FI/.test(upper)) return '等待 Wi-Fi 连接';
+    if (/^WI-FI UNAVAILABLE/.test(upper)) return 'Wi-Fi 不可用';
+    if (/^HOTSPOT|^SETUP SERVER/.test(upper)) return '热点启动失败';
+    if (/^已连接/.test(text)) return text;
+    return text || '—';
+  }
+  function wifiTone(message) {
+    var text = message || '';
+    if (/^(CONNECTED|已连接)/i.test(text)) return 'ok';
+    if (/^(FAILED|DISCONNECTED|WI-FI UNAVAILABLE|SCAN FAILED|HOTSPOT|SETUP SERVER)/i.test(text)) return 'warn';
+    return 'muted';
+  }
+  function voiceLabel(message) {
+    var text = (message || '').trim();
+    var upper = text.toUpperCase();
+    if (/^HOLD TO TALK/.test(upper)) return '待机';
+    if (/^RECORDING/.test(upper)) return '录音中';
+    if (/^THINKING/.test(upper)) return '识别中';
+    if (/^PLAYING/.test(upper)) return '播放中';
+    if (/^STOPPING/.test(upper)) return '正在停止';
+    if (/^AI VOICE OFF/.test(upper)) return '已关闭';
+    if (/^WIFI OFFLINE/.test(upper)) return 'Wi-Fi 未连接';
+    if (/^HTTP \d+/.test(upper)) return '出错了（' + text + '）';
+    if (/ERROR|FAILED|FAIL/.test(upper)) return '出错了';
+    return text || '—';
+  }
+
+  async function realRequest(path, options, timeoutMs) {
+    options = options || {};
+    timeoutMs = timeoutMs || 4000;
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, timeoutMs);
+    try {
+      var response = await fetch(path, Object.assign({}, options, { signal: controller.signal, cache: 'no-store' }));
+      var text = await response.text();
+      if (!response.ok) {
+        var error = new Error(text || ('HTTP ' + response.status));
+        error.status = response.status;
+        throw error;
+      }
+      return text ? JSON.parse(text) : {};
+    } catch (error) {
+      if (error.name === 'AbortError') throw new Error('设备响应超时');
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function request(path, options, timeoutMs) {
+    return MOCK ? mockRequest(path, options, timeoutMs) : realRequest(path, options, timeoutMs);
+  }
+  async function post(path, body) {
+    var send = function () {
+      return request(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Setup-Token': state.token },
+        body: JSON.stringify(body)
+      });
+    };
+    try {
+      return await send();
+    } catch (error) {
+      if (error.status === 403) {
+        await refreshSession();
+        return await send();
+      }
+      throw error;
+    }
+  }
+
+  function applySession(data) {
+    if (!data || typeof data !== 'object') return;
+    if (typeof data.token === 'string') state.token = data.token;
+    if (typeof data.address === 'string') state.address = data.address;
+    if (typeof data.message === 'string') state.message = data.message;
+    state.networks = Array.isArray(data.networks) ? data.networks : [];
+    state.saved = Array.isArray(data.saved) ? data.saved : [];
+    state.connected = typeof data.connected === 'string' ? data.connected : '';
+    el('view-network').dataset.loaded = '1';
+    renderNetworkStatus();
+    renderNetworkList();
+    renderHotspot();
+    updateDisabled();
+  }
+  function applyControl(data, revision) {
+    if (!data || typeof data !== 'object') return;
+    state.control = data;
+    if (revision === state.saveRevision) {
+      state.settings = data.settings && typeof data.settings === 'object' ? data.settings : state.settings;
+    }
+    if (data.settingLimits && typeof data.settingLimits === 'object') state.limits = data.settingLimits;
+    el('view-home').dataset.loaded = '1';
+    el('view-settings').dataset.loaded = '1';
+    el('view-device').dataset.loaded = '1';
+    renderHome();
+    renderSettings();
+    renderDevice();
+    renderNetworkList(true);
+    updateDisabled();
+  }
+
+  async function refreshSession() {
+    applySession(await request('/state'));
+  }
+
+  var refreshing = false;
+  var refreshAgain = false;
+  async function refresh(force) {
+    if (!force && document.hidden) return;
+    if (refreshing) {
+      refreshAgain = true;
+      return;
+    }
+    refreshing = true;
+    var revision = state.saveRevision;
+    var tab = currentTab();
+    try {
+      if (tab === 'network') {
+        applySession(await request('/state'));
+      } else {
+        applyControl(await request('/control'), revision);
+      }
+      state.failures = 0;
+      setOffline(false);
+    } catch (error) {
+      state.failures += 1;
+      if (state.failures >= 2) setOffline(true);
+    } finally {
+      refreshing = false;
+      if (refreshAgain) {
+        refreshAgain = false;
+        refresh(true);
+      }
+    }
+  }
+
+  function setOffline(offline) {
+    if (state.offline === offline) return;
+    state.offline = offline;
+    el('offlineBanner').hidden = !offline;
+    document.body.classList.toggle('offline', offline);
+    updateDisabled();
+  }
+
+  function updateDisabled() {
+    $$('[data-key]').forEach(function (node) {
+      node.disabled = state.offline || state.pending.has(node.dataset.key);
+    });
+    $$('[data-write]').forEach(function (node) {
+      node.disabled = state.offline;
+    });
+    var scan = el('scanBtn');
+    if (scan) scan.disabled = state.offline || state.scanning || state.connecting;
+    var apSave = el('apSave');
+    if (apSave) apSave.disabled = state.offline || state.hotspotSaving;
+    $$('[data-connect]').forEach(function (node) {
+      node.disabled = state.offline || state.connecting || state.scanning;
+    });
+  }
+
+  function currentTab() {
+    var hash = location.hash.slice(1);
+    return TABS.indexOf(hash) >= 0 ? hash : 'home';
+  }
+  function route() {
+    var tab = currentTab();
+    if (location.hash !== '#' + tab) history.replaceState(null, '', '#' + tab);
+    TABS.forEach(function (name) { el('view-' + name).hidden = name !== tab; });
+    $$('.tab').forEach(function (link) {
+      var active = link.dataset.tab === tab;
+      link.classList.toggle('active', active);
+      if (active) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+    document.title = TITLES[tab] + ' · 便携语音设备';
+    window.scrollTo(0, 0);
+    refresh(true);
+  }
+
+  function paintRange(input) {
+    var min = Number(input.min) || 0;
+    var max = Number(input.max) || 100;
+    var percent = max > min ? ((Number(input.value) - min) * 100 / (max - min)) : 0;
+    input.style.setProperty('--p', Math.max(0, Math.min(100, percent)).toFixed(1) + '%');
+  }
+  function setRange(id, value, max) {
+    var input = el(id);
+    if (!input) return;
+    if (Number(max) > 0) input.max = String(max);
+    var key = input.dataset.key;
+    var amount = num(value);
+    if (state.pending.has(key) || document.activeElement === input) return;
+    if (amount !== null) input.value = String(amount);
+    paintRange(input);
+    var out = el(id + 'Val');
+    if (out) out.textContent = amount === null ? '—' : String(amount);
+  }
+  function setSwitch(id, value) {
+    var input = el(id);
+    if (!input || state.pending.has(input.dataset.key)) return;
+    input.checked = Boolean(Number(value));
+  }
+  function setQuick(id, value) {
+    var button = el(id);
+    if (!button) return;
+    var key = button.dataset.key;
+    if (key && state.pending.has(key)) return;
+    button.setAttribute('aria-pressed', String(Boolean(Number(value))));
+  }
+  function setRadio(name, value) {
+    $$('input[name="' + name + '"]').forEach(function (node) {
+      if (state.pending.has(node.dataset.key)) return;
+      node.checked = Number(node.value) === Number(value);
+    });
+  }
+  function setChips(value) {
+    if (state.pending.has('backlight')) return;
+    $$('#backlightChips .chip').forEach(function (button) {
+      button.setAttribute('aria-pressed', String(Number(button.dataset.value) === Number(value)));
+    });
+  }
+  function setColors(value) {
+    if (state.pending.has('lightColor')) return;
+    $$('.swatch').forEach(function (button) {
+      button.setAttribute('aria-pressed', String(Number(button.dataset.value) === Number(value)));
+    });
+  }
+  function highlightChip(index) {
+    $$('#backlightChips .chip').forEach(function (button) {
+      button.setAttribute('aria-pressed', String(Number(button.dataset.value) === index));
+    });
+  }
+  function highlightColor(index) {
+    $$('.swatch').forEach(function (button) {
+      button.setAttribute('aria-pressed', String(Number(button.dataset.value) === index));
+    });
+  }
+
+  function setScale(id, value, min, max, unit) {
+    var amount = num(value);
+    var label = el(id);
+    var bar = el(id + 'Bar');
+    var mark = el(id + 'Mark');
+    if (amount === null) {
+      label.textContent = '—';
+      bar.style.width = '0%';
+      mark.hidden = true;
+      return;
+    }
+    label.textContent = amount.toFixed(unit === '°C' ? 1 : 0) + ' ' + unit;
+    var fraction = (amount - min) / (max - min);
+    fraction = Math.max(0, Math.min(1, fraction));
+    var percent = (fraction * 100).toFixed(1) + '%';
+    bar.style.width = percent;
+    mark.hidden = false;
+    mark.style.left = percent;
+  }
+
+  function renderHome() {
+    var data = state.control || {};
+    var time = typeof data.time === 'string' && /^\d\d:\d\d/.test(data.time) ? data.time.slice(0, 5) : '--:--';
+    el('clockTime').textContent = time;
+    el('clockDate').textContent = formatDate(data.date);
+    var ntp = Boolean(data.ntp);
+    el('ntpDot').className = 'dot ' + (ntp ? 'ok' : 'warn');
+    el('ntpText').textContent = ntp ? 'NTP 已同步' : 'NTP 未同步';
+    var connected = Boolean(data.ssid);
+    var rssi = num(data.rssi);
+    var bars = homeBars(connected, rssi, data.signalBars);
+    el('connBadge').className = 'wifi-badge ' + (connected ? 'ok' : 'off');
+    el('connBadge').dataset.bars = String(connected ? bars : 0);
+    el('connSlash').hidden = connected;
+    el('connName').textContent = connected ? data.ssid : '未连接';
+    var signalText = connected && bars > 0 && rssi !== null ? Math.round(rssi) + ' dBm' : '';
+    el('connSignalText').textContent = signalText;
+    el('connSignalText').hidden = !signalText;
+    setScale('temp', data.temperatureC, -10, 40, '°C');
+    setScale('humidity', data.humidityPercent, 0, 100, '%');
+    var gatewayValue = state.settings.gatewayProtocol;
+    if (gatewayValue === undefined && data.settings) gatewayValue = data.settings.gatewayProtocol;
+    var gateway = Number(gatewayValue) === 0 ? 'HTTP' : 'WebSocket';
+    el('voiceState').textContent = gateway + ' · ' + voiceLabel(data.voiceStatus);
+    setRange('homeVolume', state.settings.volume, state.limits.volume || 100);
+    setRange('screenBrightness', state.settings.screenBrightness, state.limits.screenBrightness || 100);
+    setQuick('v-ai', state.settings.voice);
+    setQuick('v-sound', !state.settings.sound);
+    setQuick('v-light', state.settings.light);
+    var wifiTile = el('v-wifi');
+    if (wifiTile) {
+      wifiTile.classList.toggle('on', connected);
+      wifiTile.setAttribute('aria-label', connected ? 'Wi-Fi 已连接，打开网络设置' : 'Wi-Fi 未连接，打开网络设置');
+    }
+    updateDisabled();
+  }
+
+  function renderSettings() {
+    var values = state.settings || {};
+    setRange('brightness', values.lightBrightness, state.limits.lightBrightness || 100);
+    setSwitch('light', values.light);
+    setRadio('gateway', values.gatewayProtocol);
+    setRadio('rotate', values.rotate);
+    setChips(values.backlight);
+    setColors(values.lightColor);
+    if (!state.pending.has('light')) el('lightCard').classList.toggle('dim', !Number(values.light));
+    updateDisabled();
+  }
+
+  function renderPartitions(partitions) {
+    var host = el('flashParts');
+    if (!host) return;
+    host.replaceChildren();
+    var head = document.createElement('div');
+    head.className = 'part-row part-head';
+    ['Partition', 'Type', 'Size', 'Used', 'Avail', 'Use%'].forEach(function (name) {
+      var cell = document.createElement('span');
+      cell.textContent = name;
+      head.appendChild(cell);
+    });
+    host.appendChild(head);
+    (Array.isArray(partitions) ? partitions : []).forEach(function (part) {
+      var total = num(part.total) || 0;
+      var used = Math.max(0, num(part.used) || 0);
+      var avail = Math.max(0, total - used);
+      var percent = total > 0 ? Math.round(used * 100 / total) : 0;
+      var row = document.createElement('div');
+      row.className = 'part-row';
+      [part.label || '—', part.type || '—', mib(total), mib(used), mib(avail), percent + '%'].forEach(function (value) {
+        var cell = document.createElement('span');
+        cell.textContent = value;
+        row.appendChild(cell);
+      });
+      host.appendChild(row);
+    });
+  }
+
+  function renderDevice() {
+    var data = state.control || {};
+    setCpu('cpu0', data.cpu0);
+    setCpu('cpu1', data.cpu1);
+    setMemory('ram', data.ramTotal, data.ramFree);
+    setMemory('psram', data.psramTotal, data.psramFree);
+    el('flashValue').textContent = mib(data.flashBytes);
+    renderPartitions(data.partitions);
+    setDot('rtc', data.rtc, '就绪', '未就绪');
+    setDot('deviceNtp', data.ntp, '已同步', '未同步');
+    el('uptime').textContent = formatUptime(data.uptime);
+    el('resultValue').textContent = data.result || '—';
+    var logs = data.latestLogs || {};
+    el('logWifi').textContent = logs.wifi || '—';
+    el('logClock').textContent = logs.clock || '—';
+    el('logSht41').textContent = logs.sht41 || '—';
+    el('logMicrophone').textContent = logs.microphone || '—';
+  }
+  function setCpu(id, value) {
+    var amount = num(value);
+    el(id + 'Value').textContent = amount === null ? '—' : Math.round(amount) + '%';
+    var bar = el(id + 'Bar');
+    bar.style.width = amount === null ? '0%' : Math.max(0, Math.min(100, amount)) + '%';
+    bar.classList.toggle('high', amount !== null && amount > 85);
+  }
+  function memoryPair(used, total) {
+    if (total < 1048576) return (used / 1024).toFixed(1) + '/' + (total / 1024).toFixed(1) + ' KiB';
+    return (used / 1048576).toFixed(1) + '/' + (total / 1048576).toFixed(1) + ' MiB';
+  }
+  function setMemory(id, total, free) {
+    var totalValue = num(total);
+    var freeValue = num(free);
+    var value = el(id + 'Value');
+    var bar = el(id + 'Bar');
+    if (totalValue === null || freeValue === null || totalValue <= 0) {
+      value.textContent = '—';
+      value.removeAttribute('title');
+      bar.style.width = '0%';
+      bar.classList.remove('high');
+      return;
+    }
+    var used = Math.max(0, totalValue - freeValue);
+    var percent = Math.round(used * 100 / totalValue);
+    var usedText = memoryPair(used, totalValue);
+    value.textContent = usedText + ' / ' + percent + '%';
+    value.title = usedText;
+    bar.style.width = percent + '%';
+    bar.classList.toggle('high', percent > 85);
+  }
+  function setDot(id, value, yes, no) {
+    el(id + 'Dot').className = 'dot ' + (value ? 'ok' : 'warn');
+    el(id + 'Text').textContent = value ? yes : no;
+  }
+
+  function renderNetworkStatus() {
+    var message = state.message || '';
+    var connected = /^(CONNECTED|已连接)/i.test(message);
+    var status = el('wifiStatus');
+    if (status) status.hidden = connected;
+    el('wifiText').textContent = wifiLabel(message);
+    el('wifiDot').className = 'dot ' + wifiTone(message);
+    var button = el('scanBtn');
+    var label = button.querySelector('span');
+    if (label) label.textContent = state.scanning ? '扫描中' : '扫描';
+    var icon = button.querySelector('.icon');
+    if (icon) icon.classList.toggle('spinning', state.scanning);
+    updateDisabled();
+  }
+
+  function renderNetworkList(force) {
+    if (!force && state.connecting) return;
+    var connectedSsid = state.connected || (state.control && state.control.ssid) || '';
+    var saved = state.saved || [];
+    var key = JSON.stringify(state.networks) + '|' + JSON.stringify(saved) + '|' + connectedSsid;
+    if (!force && key === state.lastNetworksKey) return;
+    state.lastNetworksKey = key;
+    var rows = state.networks.slice();
+    saved.forEach(function (ssid) {
+      if (!rows.some(function (item) { return item.ssid === ssid; })) rows.push({ ssid: ssid, rssi: null });
+    });
+    if (state.expanded && state.expanded !== '__manual__' &&
+        !rows.some(function (item) { return item.ssid === state.expanded; })) {
+      state.expanded = null;
+    }
+    var host = el('netList');
+    var active = document.activeElement;
+    var focusId = active && host.contains(active) ? active.dataset.focusId : null;
+    host.replaceChildren();
+    if (!rows.length) {
+      var empty = document.createElement('p');
+      empty.className = 'net-empty';
+      empty.textContent = '未发现网络，点击右上角扫描。';
+      host.appendChild(empty);
+    }
+    rows.forEach(function (network) {
+      host.appendChild(networkItem(network.ssid, network.rssi, saved.indexOf(network.ssid) >= 0, network.ssid === connectedSsid));
+    });
+    host.appendChild(manualItem());
+    updateDisabled();
+    if (focusId) {
+      var next = host.querySelector('[data-focus-id="' + escapeSelector(focusId) + '"]');
+      if (next) next.focus();
+    }
+  }
+
+  function networkItem(ssid, rssi, saved, connected) {
+    var item = document.createElement('div');
+    item.className = 'net-item';
+    var expanded = state.expanded === ssid;
+    var bars = signalBars(rssi);
+    var row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'net-row';
+    row.setAttribute('aria-expanded', String(expanded));
+    row.setAttribute('aria-label', ssid + '，' + (connected ? '已连接' : saved ? '已保存' : '信号 ' + bars + '/4'));
+    row.innerHTML = '<span class="sig"></span><span class="net-name"></span><span class="net-badge"></span><svg class="chev icon" aria-hidden="true"><use href="#i-chevron"></use></svg>';
+    row.querySelector('.net-name').textContent = ssid;
+    var badge = row.querySelector('.net-badge');
+    if (connected) { badge.textContent = '已连接'; badge.className = 'net-badge connected'; }
+    else if (saved) { badge.textContent = '已保存'; badge.className = 'net-badge saved'; }
+    var signal = row.querySelector('.sig');
+    for (var index = 0; index < 4; index += 1) {
+      var bar = document.createElement('i');
+      if (index < bars) bar.className = 'on';
+      signal.appendChild(bar);
+    }
+    row.addEventListener('click', function () {
+      if (state.connecting) return;
+      state.expanded = expanded ? null : ssid;
+      renderNetworkList(true);
+      if (!expanded) {
+        var input = el('netList').querySelector('[data-focus-id="' + escapeSelector(ssid) + '"]');
+        if (input) input.focus();
+      }
+    });
+    item.appendChild(row);
+    if (!expanded) return item;
+
+    var panel = document.createElement('div');
+    panel.className = 'net-panel';
+    var info = document.createElement('p');
+    info.className = 'small muted';
+    info.textContent = connected ? '已连接，密码已保存' : saved ? '已保存，可直接删除或重新输入密码连接' : '信号 ' + bars + '/4（' + rssi + ' dBm）';
+    var password = document.createElement('input');
+    password.type = 'password';
+    password.className = 'input';
+    password.maxLength = 64;
+    password.autocomplete = 'new-password';
+    password.placeholder = '密码（开放网络留空）';
+    password.setAttribute('aria-label', 'Wi-Fi 密码');
+    password.dataset.focusId = ssid;
+    password.value = state.drafts[ssid] || '';
+    password.addEventListener('input', function () { state.drafts[ssid] = password.value; });
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn primary block';
+    button.textContent = '连接';
+    button.dataset.connect = '1';
+    var error = document.createElement('p');
+    error.className = 'error-text';
+    button.addEventListener('click', function () {
+      connect(ssid, password.value, button, error, false);
+    });
+    panel.appendChild(info);
+    panel.appendChild(password);
+    panel.appendChild(button);
+    if (saved || connected) {
+      var remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn ghost block danger';
+      remove.textContent = '删除已保存的网络';
+      remove.addEventListener('click', function () { forgetNetwork(ssid, remove, error); });
+      panel.appendChild(remove);
+    }
+    panel.appendChild(error);
+    item.appendChild(panel);
+    return item;
+  }
+
+  async function forgetNetwork(ssid, button, error) {
+    if (!window.confirm('删除已保存的 Wi-Fi “' + ssid + '”？当前连接会断开，管理热点不会关闭。')) return;
+    if (button) button.disabled = true;
+    if (error) error.textContent = '';
+    try {
+      await post('/forget', { ssid: ssid });
+      state.saved = (state.saved || []).filter(function (item) { return item !== ssid; });
+      if (state.control && state.control.ssid === ssid) state.control.ssid = '';
+      state.message = 'SAVED NETWORK FORGOTTEN';
+      renderNetworkStatus();
+      renderHome();
+      renderNetworkList(true);
+      toast('已删除已保存的网络');
+    } catch (e) {
+      if (error) error.textContent = e.message || '操作失败';
+      else toast(e.message || '操作失败');
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  function manualItem() {
+    var item = document.createElement('div');
+    item.className = 'net-item';
+    var expanded = state.expanded === '__manual__';
+    var row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'net-row';
+    row.setAttribute('aria-expanded', String(expanded));
+    row.setAttribute('aria-label', '手动输入网络名');
+    row.innerHTML = '<span class="icon-wrap"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg></span><span class="net-name">手动输入网络名</span><span class="net-badge"></span><svg class="chev icon" aria-hidden="true"><use href="#i-chevron"></use></svg>';
+    row.addEventListener('click', function () {
+      if (state.connecting) return;
+      state.expanded = expanded ? null : '__manual__';
+      renderNetworkList(true);
+      if (!expanded) {
+        var input = el('netList').querySelector('[data-focus-id="manual-ssid"]');
+        if (input) input.focus();
+      }
+    });
+    item.appendChild(row);
+    if (!expanded) return item;
+
+    var panel = document.createElement('div');
+    panel.className = 'net-panel';
+    var ssid = document.createElement('input');
+    ssid.className = 'input';
+    ssid.maxLength = 32;
+    ssid.autocomplete = 'off';
+    ssid.placeholder = '网络名称';
+    ssid.setAttribute('aria-label', '网络名称');
+    ssid.dataset.focusId = 'manual-ssid';
+    ssid.value = state.manualSsid;
+    ssid.addEventListener('input', function () { state.manualSsid = ssid.value; });
+    var password = document.createElement('input');
+    password.type = 'password';
+    password.className = 'input';
+    password.maxLength = 64;
+    password.autocomplete = 'new-password';
+    password.placeholder = '密码（开放网络留空）';
+    password.setAttribute('aria-label', 'Wi-Fi 密码');
+    password.dataset.focusId = 'manual-password';
+    password.value = state.manualPassword;
+    password.addEventListener('input', function () { state.manualPassword = password.value; });
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn primary block';
+    button.textContent = '连接';
+    button.dataset.connect = '1';
+    var error = document.createElement('p');
+    error.className = 'error-text';
+    button.addEventListener('click', function () {
+      connect(ssid.value.trim(), password.value, button, error, true);
+    });
+    panel.appendChild(ssid);
+    panel.appendChild(password);
+    panel.appendChild(button);
+    panel.appendChild(error);
+    item.appendChild(panel);
+    return item;
+  }
+
+  function renderHotspot() {
+    var input = el('apAddress');
+    if (state.address && !state.apDirty && document.activeElement !== input) input.value = state.address;
+    setApMode(state.apMode);
+  }
+  function setApMode(mode) {
+    state.apMode = mode;
+    var radio = document.querySelector('input[name="apmode"][value="' + mode + '"]');
+    if (radio) radio.checked = true;
+    el('apKeyRow').hidden = mode !== 'fixed';
+  }
+  function toggleApKey() {
+    var input = el('apKey');
+    var showing = input.type === 'text';
+    input.type = showing ? 'password' : 'text';
+    var button = el('apKeyToggle');
+    button.setAttribute('aria-label', showing ? '显示密码' : '隐藏密码');
+    button.setAttribute('aria-pressed', String(!showing));
+  }
+
+  function feedbackSlot(source) {
+    var row = source && source.closest ? source.closest('.range-row, .switch-row, .field, .card-head') : null;
+    return row ? row.querySelector('.save-fb') : null;
+  }
+  function showFeedback(slot, kind) {
+    if (!slot) return;
+    slot.className = 'save-fb ' + kind;
+    slot.textContent = kind === 'ok' ? '✓' : kind === 'error' ? '!' : '';
+    if (kind === 'ok') {
+      slot.setAttribute('aria-label', '已保存');
+      setTimeout(function () {
+        if (slot.classList.contains('ok')) {
+          slot.className = 'save-fb';
+          slot.textContent = '';
+          slot.removeAttribute('aria-label');
+        }
+      }, 1000);
+    } else if (kind === 'saving') {
+      slot.setAttribute('aria-label', '保存中');
+    } else {
+      slot.setAttribute('aria-label', '保存失败');
+    }
+  }
+
+  var saveChain = Promise.resolve();
+  function enqueueSave(task) {
+    var run = saveChain.then(task, task);
+    saveChain = run.then(function () {}, function () {});
+    return run;
+  }
+  async function waitCompletion(id) {
+    var deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      var remaining = Math.max(200, Math.min(4000, deadline - Date.now()));
+      var data = null;
+      try {
+        data = await request('/control?id=' + encodeURIComponent(id), {}, remaining);
+      } catch (error) {
+        data = null;
+      }
+      if (data && data.completion && Number(data.completion.id) === Number(id)) {
+        if (!data.completion.ok) throw new Error(data.completion.error || '保存失败');
+        return;
+      }
+      await sleep(150);
+    }
+    throw new Error('保存结果暂未确认');
+  }
+  async function saveSetting(key, value, source) {
+    if (state.offline || state.pending.has(key)) return;
+    var previous = state.settings[key];
+    if (Number(previous) === Number(value)) {
+      renderSettings();
+      renderHome();
+      return;
+    }
+    var slot = feedbackSlot(source);
+    state.pending.add(key);
+    updateDisabled();
+    showFeedback(slot, 'saving');
+    try {
+      await enqueueSave(async function () {
+        var response = await post('/control', { key: key, value: value });
+        if (!response || !response.id) throw new Error('设备未接受设置');
+        await waitCompletion(response.id);
+      });
+      state.settings[key] = value;
+      state.saveRevision += 1;
+      state.pending.delete(key);
+      renderSettings();
+      renderHome();
+      showFeedback(slot, 'ok');
+    } catch (error) {
+      state.settings[key] = previous;
+      state.pending.delete(key);
+      renderSettings();
+      renderHome();
+      showFeedback(slot, 'error');
+      toast(error.message || '保存失败');
+    } finally {
+      state.pending.delete(key);
+      updateDisabled();
+    }
+  }
+
+  function toast(message, tone) {
+    var node = el('toast');
+    node.textContent = message;
+    node.className = 'toast show' + (tone === 'error' ? ' error' : '');
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(function () { node.className = 'toast'; }, 3200);
+  }
+
+  function validAddress(value) {
+    var match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value);
+    if (!match) return false;
+    var parts = [Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4])];
+    if (parts.some(function (part) { return part > 255; })) return false;
+    if (parts.some(function (part, index) { return String(part) !== match[index + 1]; })) return false;
+    var a = parts[0];
+    var b = parts[1];
+    var d = parts[3];
+    var priv = a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+    return priv && d >= 1 && d <= 254;
+  }
+
+  async function scan() {
+    if (state.offline || state.scanning || state.connecting) return;
+    state.scanning = true;
+    renderNetworkStatus();
+    updateDisabled();
+    var before = JSON.stringify(state.networks);
+    try {
+      await post('/scan', {});
+      var startedAt = Date.now();
+      var deadline = startedAt + 12000;
+      while (Date.now() < deadline) {
+        await sleep(700);
+        applySession(await request('/state'));
+        var text = state.message || '';
+        var upper = text.toUpperCase();
+        if (/^(SCAN FAILED|BUSY)/.test(upper)) {
+          toast(wifiLabel(text));
+          break;
+        }
+        if (JSON.stringify(state.networks) !== before) break;
+        if (/^NO NETWORKS/.test(upper)) break;
+        if (!/^SCANNING/.test(upper) && Date.now() - startedAt > 2500) break;
+      }
+    } catch (error) {
+      toast(error.message || '扫描失败');
+    } finally {
+      state.scanning = false;
+      state.lastNetworksKey = '';
+      renderNetworkStatus();
+      renderNetworkList(true);
+      updateDisabled();
+    }
+  }
+
+  async function connect(ssid, password, button, errorEl, manual) {
+    if (state.offline || state.scanning || state.connecting) return;
+    errorEl.textContent = '';
+    if (!ssid) {
+      errorEl.textContent = '请输入网络名称';
+      return;
+    }
+    var ssidBytes = bytesLength(ssid);
+    if (ssidBytes < 1 || ssidBytes > 32) {
+      errorEl.textContent = '网络名称需为 1–32 字节';
+      return;
+    }
+    var passwordBytes = bytesLength(password);
+    var isHex = passwordBytes === 64 && /^[0-9a-fA-F]{64}$/.test(password);
+    if (passwordBytes !== 0 && !(passwordBytes >= 8 && passwordBytes <= 63) && !isHex) {
+      errorEl.textContent = '密码需为空、8–63 字节或 64 位十六进制';
+      return;
+    }
+    state.connecting = true;
+    button.disabled = true;
+    button.textContent = '连接中…';
+    updateDisabled();
+    var succeeded = false;
+    var previousMessage = state.message;
+    try {
+      await post('/connect', { ssid: ssid, password: password });
+      var result = await waitForConnectResult(previousMessage, 32000);
+      if (/^(CONNECTED|已连接)/i.test(result)) {
+        state.expanded = null;
+        if (manual) {
+          state.manualSsid = '';
+          state.manualPassword = '';
+        } else {
+          delete state.drafts[ssid];
+        }
+        succeeded = true;
+        toast(wifiLabel(result));
+      } else {
+        errorEl.textContent = wifiLabel(result);
+      }
+    } catch (error) {
+      var message = error.message || '连接失败';
+      if (/Request pending/i.test(message)) message = '设备正在处理另一个连接请求';
+      errorEl.textContent = message;
+    } finally {
+      state.connecting = false;
+      button.textContent = '连接';
+      button.disabled = false;
+      if (succeeded) renderNetworkList(true);
+      updateDisabled();
+    }
+  }
+
+  async function waitForConnectResult(previous, timeoutMs) {
+    var startedAt = Date.now();
+    var deadline = startedAt + timeoutMs;
+    while (Date.now() < deadline) {
+      applySession(await request('/state'));
+      var text = state.message || '';
+      var final = /^(CONNECTED|FAILED|DISCONNECTED|已连接)/i.test(text);
+      if (final && (text !== previous || Date.now() - startedAt > 1200)) return text;
+      await sleep(500);
+    }
+    throw new Error('等待设备响应超时');
+  }
+
+  async function saveHotspot() {
+    if (state.offline || state.hotspotSaving) return;
+    var address = el('apAddress').value.trim();
+    var mode = (document.querySelector('input[name="apmode"]:checked') || {}).value || 'keep';
+    var key = el('apKey').value;
+    el('apError').textContent = '';
+    if (!validAddress(address)) {
+      el('apError').textContent = '请输入 10 / 172.16–31 / 192.168 网段的私有地址，末位 1–254';
+      return;
+    }
+    if (mode === 'fixed') {
+      if (key.length < 8 || key.length > 63) {
+        el('apError').textContent = '固定密码需为 8–63 位字符';
+        return;
+      }
+      for (var index = 0; index < key.length; index += 1) {
+        var code = key.charCodeAt(index);
+        if (code < 32 || code > 126) {
+          el('apError').textContent = '密码只能使用可见 ASCII 字符';
+          return;
+        }
+      }
+    }
+    var config = { address: address };
+    if (mode === 'random') config.password = '';
+    if (mode === 'fixed') config.password = key;
+    state.hotspotSaving = true;
+    var button = el('apSave');
+    var original = button.textContent;
+    button.textContent = '保存中…';
+    updateDisabled();
+    try {
+      await post('/hotspot', config);
+      state.address = address;
+      state.apDirty = false;
+      el('apAddress').value = address;
+      state.apMode = 'keep';
+      setApMode('keep');
+      el('apKey').value = '';
+      toast('热点设置已保存，重启设备后生效');
+    } catch (error) {
+      var message = error.message || '保存失败';
+      if (/private IPv4/i.test(message)) message = '请使用私有 IPv4 地址';
+      else if (/Save failed/i.test(message)) message = '保存失败，请重试';
+      el('apError').textContent = message;
+    } finally {
+      state.hotspotSaving = false;
+      button.textContent = original;
+      updateDisabled();
+    }
+  }
+
+  function buildChips() {
+    var host = el('backlightChips');
+    BACKLIGHT.forEach(function (label, index) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'chip';
+      button.textContent = label;
+      button.dataset.key = 'backlight';
+      button.dataset.value = String(index);
+      button.setAttribute('aria-pressed', 'false');
+      button.addEventListener('click', function () {
+        highlightChip(index);
+        saveSetting('backlight', index, button);
+      });
+      host.appendChild(button);
+    });
+  }
+  function buildSwatches(host) {
+    if (!host) return;
+    COLORS.forEach(function (color, index) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'swatch';
+      button.dataset.key = 'lightColor';
+      button.dataset.value = String(index);
+      button.setAttribute('aria-pressed', 'false');
+      button.setAttribute('aria-label', color.name);
+      button.title = color.name;
+      var dot = document.createElement('i');
+      dot.style.setProperty('--c', 'rgb(' + color.rgb + ')');
+      button.appendChild(dot);
+      button.addEventListener('click', function () {
+        highlightColor(index);
+        saveSetting('lightColor', index, button);
+      });
+      host.appendChild(button);
+    });
+  }
+
+  function bindUI() {
+    [['homeVolume', 'volume'], ['screenBrightness', 'screenBrightness'], ['brightness', 'lightBrightness']].forEach(function (pair) {
+      var input = el(pair[0]);
+      input.addEventListener('input', function () {
+        paintRange(input);
+        var out = el(pair[0] + 'Val');
+        if (out) out.textContent = input.value;
+      });
+      input.addEventListener('change', function () {
+        saveSetting(pair[1], Number(input.value), input);
+      });
+      paintRange(input);
+    });
+    [['light', 'light']].forEach(function (pair) {
+      el(pair[0]).addEventListener('change', function () {
+        var value = el(pair[0]).checked ? 1 : 0;
+        syncSwitches(pair[1], value);
+        if (pair[1] === 'light') el('lightCard').classList.toggle('dim', !value);
+        saveSetting(pair[1], value, el(pair[0]));
+      });
+    });
+    [['v-ai', 'voice', false], ['v-sound', 'sound', true], ['v-light', 'light', false]].forEach(function (pair) {
+      var button = el(pair[0]);
+      button.addEventListener('click', function () {
+        var next = button.getAttribute('aria-pressed') !== 'true';
+        button.setAttribute('aria-pressed', String(next));
+        var value = pair[2] ? (next ? 0 : 1) : (next ? 1 : 0);
+        saveSetting(pair[1], value, button);
+      });
+    });
+    $$('input[name="gateway"]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        if (input.checked) saveSetting('gatewayProtocol', Number(input.value), input);
+      });
+    });
+    $$('input[name="rotate"]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        if (input.checked) saveSetting('rotate', Number(input.value), input);
+      });
+    });
+    $$('input[name="apmode"]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        if (input.checked) setApMode(input.value);
+      });
+    });
+    el('apAddress').addEventListener('input', function () { state.apDirty = true; });
+    el('apKeyToggle').addEventListener('click', toggleApKey);
+    el('apSave').addEventListener('click', saveHotspot);
+    el('scanBtn').addEventListener('click', scan);
+    window.addEventListener('hashchange', route);
+  }
+  function syncSwitches(key, value) {
+    $$('input[type="checkbox"][data-key="' + key + '"]').forEach(function (input) {
+      input.checked = Boolean(value);
+    });
+  }
+
+  /* ---------- mock preview ---------- */
+
+  function setupMock() {
+    mock = {
+      offline: params.has('offline'),
+      failNextSave: false,
+      slow: true,
+      id: 0,
+      completions: {},
+      session: {
+        message: 'CONNECTED / PASSWORD SAVED',
+        token: 'mock-session',
+        address: '10.10.10.10',
+        networks: [
+          { ssid: 'HomeNet', rssi: -48 },
+          { ssid: 'Office-5G', rssi: -63 },
+          { ssid: 'Cafe-Guest', rssi: -74 },
+          { ssid: 'Neighbor', rssi: -81 }
+        ],
+        saved: ['HomeNet', 'Office-5G'],
+        connected: 'HomeNet'
+      },
+      control: {
+        time: '14:32:08',
+        date: '2026-11-19',
+        wifi: 'WIFI 192.168.1.23',
+        ssid: 'HomeNet',
+        ip: '192.168.1.23',
+        rssi: -48,
+        signalBars: 4,
+        rtc: true,
+        ntp: true,
+        voiceStatus: 'HOLD TO TALK',
+        temperatureC: 23.4,
+        humidityPercent: 41,
+        cpu0: 12,
+        cpu1: 9,
+        ramTotal: 524288,
+        ramFree: 245760,
+        psramTotal: 16777216,
+        psramFree: 12582912,
+        flashBytes: 33554432,
+        partitions: [
+          { label: 'nvs', type: 'data/nvs', offset: 0x9000, used: 18432, total: 20480 },
+          { label: 'factory', type: 'app/factory', offset: 0x10000, used: 1234567, total: 8388608 },
+          { label: 'storage', type: 'data/fat', offset: 0x810000, used: 0, total: 25034752 }
+        ],
+        uptime: 8000,
+        result: '已保存',
+        latestLogs: {
+          wifi: 'Connected 192.168.1.23',
+          clock: 'NTP reply at 14:31:02',
+          sht41: 'I2C 0x44 connected',
+          microphone: 'Samples received'
+        },
+        settings: {
+          volume: 65,
+          backlight: 2,
+          lightColor: 4,
+          lightBrightness: 60,
+          sound: 1,
+          light: 1,
+          rotate: 0,
+          voice: 1,
+          gatewayProtocol: 1,
+          screenBrightness: 100
+        },
+        settingLimits: {
+          volume: 100,
+          backlight: 7,
+          lightColor: 8,
+          lightBrightness: 100,
+          sound: 1,
+          light: 1,
+          rotate: 1,
+          voice: 1,
+          gatewayProtocol: 1,
+          screenBrightness: 100
+        }
+      }
+    };
+    var mockBars = Number(params.get('bars'));
+    if (mockBars >= 1 && mockBars <= 4) {
+      mock.control.signalBars = mockBars;
+      mock.control.rssi = [-95, -82, -70, -48][mockBars - 1];
+    }
+    if (params.get('gateway') === 'http') mock.control.settings.gatewayProtocol = 0;
+    if (params.get('gateway') === 'ws') mock.control.settings.gatewayProtocol = 1;
+    if (params.get('sound') === 'off') mock.control.settings.sound = 0;
+    if (params.get('wifi') === 'off') {
+      mock.control.ssid = '';
+      mock.control.ip = '';
+      mock.control.rssi = 0;
+      mock.control.signalBars = 0;
+      mock.session.message = 'NO SAVED NETWORK - PHONE SETUP';
+    }
+    if (params.get('font') === 'large') document.documentElement.style.fontSize = '20px';
+    if (!params.has('clean')) {
+      el('mockbar').hidden = false;
+      el('mockbar').addEventListener('click', onMockBar);
+      updateMockBar();
+    }
+  }
+  function updateMockBar() {
+    if (!mock) return;
+    var offline = el('mockbar').querySelector('[data-mock="offline"]');
+    if (offline) offline.textContent = mock.offline ? '恢复连接' : '模拟断线';
+    var fail = el('mockbar').querySelector('[data-mock="fail"]');
+    if (fail) fail.textContent = mock.failNextSave ? '已设为失败' : '下次保存失败';
+    var themeButton = el('mockbar').querySelector('[data-mock="theme"]');
+    if (themeButton) {
+      var light = document.documentElement.dataset.theme === 'light' ||
+        (!document.documentElement.dataset.theme && window.matchMedia &&
+         window.matchMedia('(prefers-color-scheme: light)').matches);
+      themeButton.textContent = light ? '深色' : '浅色';
+    }
+  }
+  function onMockBar(event) {
+    var button = event.target.closest ? event.target.closest('button[data-mock]') : null;
+    if (!button) return;
+    var action = button.dataset.mock;
+    if (action === 'offline') {
+      mock.offline = !mock.offline;
+      if (!mock.offline) refresh(true);
+      updateMockBar();
+    } else if (action === 'fail') {
+      mock.failNextSave = true;
+      toast('下一次保存会失败');
+      updateMockBar();
+    } else if (action === 'theme') {
+      var current = document.documentElement.dataset.theme;
+      document.documentElement.dataset.theme = current === 'light' ? 'dark' : 'light';
+      updateMockBar();
+    } else if (action === 'reload') {
+      location.reload();
+    }
+  }
+  async function mockRequest(path, options, timeoutMs) {
+    var url = new URL(path, 'http://mock.local');
+    var route = url.pathname;
+    var method = (options && options.method ? options.method : 'GET').toUpperCase();
+    var first = mock.slow;
+    mock.slow = false;
+    await sleep(first ? 900 : 260);
+    if (mock.offline) throw new Error('网络不可达');
+    if (route === '/state' && method === 'GET') {
+      return JSON.parse(JSON.stringify(mock.session));
+    }
+    if (route === '/control' && method === 'GET') {
+      var id = url.searchParams.get('id');
+      var completion = id ? mock.completions[id] : null;
+      var control = JSON.parse(JSON.stringify(mock.control));
+      if (completion) {
+        control.completion = completion;
+        delete mock.completions[id];
+      }
+      return control;
+    }
+    if (route === '/control' && method === 'POST') {
+      var body = JSON.parse((options && options.body) || '{}');
+      var nextId = String(++mock.id);
+      if (mock.failNextSave) {
+        mock.failNextSave = false;
+        mock.completions[nextId] = { id: Number(nextId), ok: false, error: '写入设备设置失败' };
+      } else {
+        mock.control.settings[body.key] = body.value;
+        mock.completions[nextId] = { id: Number(nextId), ok: true };
+      }
+      return { id: Number(nextId) };
+    }
+    if (route === '/scan' && method === 'POST') {
+      await sleep(700);
+      mock.session.networks = [
+        { ssid: 'HomeNet', rssi: -46 },
+        { ssid: 'Office-5G', rssi: -64 },
+        { ssid: 'Neighbor', rssi: -79 },
+        { ssid: 'Cafe-Guest', rssi: -70 }
+      ];
+      mock.session.message = 'SELECT NETWORK';
+      return {};
+    }
+    if (route === '/connect' && method === 'POST') {
+      var request = JSON.parse((options && options.body) || '{}');
+      mock.session.message = 'CONNECTING...';
+      setTimeout(function () {
+        mock.control.ssid = request.ssid;
+        if (mock.session.saved.indexOf(request.ssid) < 0) mock.session.saved.push(request.ssid);
+        mock.control.ip = '192.168.1.' + (20 + Math.floor(Math.random() * 60));
+        mock.control.rssi = -52;
+        mock.control.signalBars = 4;
+        mock.session.message = 'CONNECTED / PASSWORD SAVED';
+      }, 1200);
+      return {};
+    }
+    if (route === '/forget' && method === 'POST') {
+      var request = JSON.parse((options && options.body) || '{}');
+      mock.session.saved = (mock.session.saved || []).filter(function (ssid) { return ssid !== request.ssid; });
+      if (mock.control.ssid === request.ssid) {
+        mock.control.ssid = '';
+        mock.control.ip = '';
+        mock.control.rssi = null;
+        mock.control.signalBars = 0;
+      }
+      mock.session.message = 'SAVED NETWORK FORGOTTEN';
+      return {};
+    }
+    if (route === '/hotspot' && method === 'POST') {
+      var config = JSON.parse((options && options.body) || '{}');
+      mock.session.address = config.address || mock.session.address;
+      return {};
+    }
+    throw new Error('未知接口');
+  }
+
+  function start() {
+    var theme = params.get('theme');
+    if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+    if (MOCK) setupMock();
+    bindUI();
+    buildChips();
+    buildSwatches(el('settingsColors'));
+    route();
+    refreshSession().catch(function () {});
+    setInterval(function () { if (!document.hidden) refresh(); }, 2000);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) refresh(true);
+    });
+  }
+
+  start();
+})();
+</script>
+</body>
+</html>

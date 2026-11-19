@@ -1,3 +1,21 @@
+# The management page is served gzip-compressed. Generate the archive at
+# configure time so EMBED_FILES can resolve it without a separate build step.
+set(web_page "${CMAKE_CURRENT_LIST_DIR}/web/index.html")
+set(web_page_gzip "${CMAKE_CURRENT_LIST_DIR}/web/index.html.gz")
+idf_build_get_property(python PYTHON)
+if(NOT python)
+    find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    set(python "${Python3_EXECUTABLE}")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${web_page}")
+execute_process(
+    COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/web/gzip_page.py" "${web_page}" "${web_page_gzip}"
+    RESULT_VARIABLE web_gzip_result
+    ERROR_VARIABLE web_gzip_error)
+if(web_gzip_result OR NOT EXISTS "${web_page_gzip}")
+    message(FATAL_ERROR "Failed to generate ${web_page_gzip}: ${web_gzip_result} ${web_gzip_error}")
+endif()
+
 idf_component_register(
     SRCS "app_main.cpp"
          "app/controller.cpp" "app/settings.cpp"
@@ -11,10 +29,11 @@ idf_component_register(
          "diagnostics/resources.cpp" "diagnostics/device_logs.cpp"
          "diagnostics/logging.cpp"
     INCLUDE_DIRS "."
-    REQUIRES esp_lcd esp_driver_spi esp_driver_gpio esp_driver_i2c esp_driver_rmt
+    REQUIRES esp_lcd esp_driver_spi esp_driver_gpio esp_driver_i2c esp_driver_rmt esp_driver_ledc bootloader_support
              esp_driver_i2s esp_wifi esp_netif esp_event nvs_flash
              esp_http_client cjson mbedtls lwip esp_timer esp_rom heap
              esp_app_format spi_flash esp_http_server esp_websocket_client
+    EMBED_FILES "web/index.html.gz"
 )
 
 # Compile business DEBUG calls while leaving SDK logging verbosity unchanged.

@@ -18,3 +18,16 @@
 默认使用双核 240 MHz、性能优化编译，以及 32 MB 八线 Flash 和 16 MB 八线 PSRAM。Flash 和 PSRAM 均使用 80 MHz DDR。
 
 Flash 的 `storage` FAT 分区预留约 23.94 MiB，当前固件未挂载。
+
+## 手机管理页
+
+在设备热点下打开管理页后，页面分为首页、设置、网络和设备四个标签。
+
+- 首页时间卡片显示时间、NTP，以及并列的 AI 语音状态（麦克风图标 + “AI 语音”/“WebSocket · 待机”）和 Wi-Fi 状态（52px 描边图标、SSID、下一行信号强度）；三列左/中/右分散对齐，图标和文字按三行对齐；温湿度卡片只显示温度、湿度；快捷控制区上方是 Wi-Fi、AI、静音、RGB 四个圆形快捷按钮（同一圆角底纹），下方是音量和屏幕亮度两个滑块。
+- 设置页调整音量、扬声器、AI 语音、网关协议、屏幕旋转、背光关闭时间、RGB 灯开关、颜色和亮度。滑块松手后保存，开关、分段按钮和色块点击后保存；保存中在控件旁显示转圈，失败时恢复原值并在底部提示。
+- 网络页扫描并连接上游 Wi-Fi，标记已连接/已保存的网络，可点开删除已保存的凭据；设置设备热点的管理地址和密码模式。热点设置重启后生效。
+- 设备页显示 CPU0/CPU1（并排）、RAM、PSRAM（已用/总量 / 百分比，小于 1 MiB 用 KiB）、Flash；每个指标标签/数值在上、进度条在下；Flash 行下用 df 风格表格常显 nvs/factory/storage 分区（Type/Size/Used/Avail/Use%），RTC/NTP 和运行时长；诊断信息默认收起。
+
+页面源文件是 [main/web/index.html](main/web/index.html)，CSS 和 JS 内联。构建时 `main/web/gzip_page.py` 在 CMake 配置阶段生成 `main/web/index.html.gz`，通过 `EMBED_FILES` 嵌入固件，`rootHandler` 返回 `Content-Encoding: gzip`。修改页面后直接 `idf.py build`；`index.html.gz` 是生成文件，不提交。用 `curl` 检查页面时加 `--compressed`。
+
+不连接设备也能预览：直接打开 `main/web/index.html`（`file://` 自动启用模拟数据），或打开 [docs 预览入口](../docs/web-ui-preview.html)。模拟模式支持断线、下次保存失败和深浅色切换；URL 加 `?clean=1` 隐藏调试条，`?theme=light` 强制浅色，`?font=large` 模拟大字号，`?offline=1` 模拟断线。真实管理页只在设备热点内可访问。

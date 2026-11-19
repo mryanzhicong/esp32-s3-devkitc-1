@@ -3,6 +3,7 @@
 #include "board/board_config.h"
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "esp_lcd_io_spi.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
@@ -26,6 +27,12 @@ SemaphoreHandle_t transferDone = nullptr;
 uint16_t *strip = nullptr;
 bool initialized = false;
 bool rotated = false;
+// TFT backlight: 5 kHz, 8-bit PWM on the LEDC low-speed timer.
+constexpr ledc_mode_t kBacklightSpeed = LEDC_LOW_SPEED_MODE;
+constexpr ledc_timer_t kBacklightTimer = LEDC_TIMER_0;
+constexpr ledc_channel_t kBacklightChannel = LEDC_CHANNEL_0;
+uint8_t screenBrightness = 100;
+bool backlightOn = false;
 
 esp_err_t setPanelRotation(bool rotated180) {
   const bool mirrored = !rotated180;
@@ -44,6 +51,7 @@ bool IRAM_ATTR onColorDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_dat
 bool DisplayDriver::begin() {
   if (initialized) return !faulted;
   const auto failed = []() {
+    ledc_stop(kBacklightSpeed, kBacklightChannel, 0);
     if (panel) { esp_lcd_panel_del(panel); panel = nullptr; }
     if (io) { esp_lcd_panel_io_del(io); io = nullptr; }
     if (busReady) { spi_bus_free(SPI2_HOST); busReady = false; }
@@ -52,9 +60,22 @@ bool DisplayDriver::begin() {
     frame.release();
     return false;
   };
-  const auto backlight = static_cast<gpio_num_t>(BoardPins::TFT_BACKLIGHT);
-  gpio_set_level(backlight, 0);
-  if (gpio_set_direction(backlight, GPIO_MODE_OUTPUT) != ESP_OK) return false;
+  ledc_timer_config_t backlightTimer{};
+  backlightTimer.speed_mode = kBacklightSpeed;
+  backlightTimer.duty_resolution = LEDC_TIMER_8_BIT;
+  backlightTimer.timer_num = kBacklightTimer;
+  backlightTimer.freq_hz = 5000;
+  backlightTimer.clk_cfg = LEDC_AUTO_CLK;
+  if (ledc_timer_config(&backlightTimer) != ESP_OK) return false;
+  ledc_channel_config_t backlightChannel{};
+  backlightChannel.gpio_num = BoardPins::TFT_BACKLIGHT;
+  backlightChannel.speed_mode = kBacklightSpeed;
+  backlightChannel.channel = kBacklightChannel;
+  backlightChannel.intr_type = LEDC_INTR_DISABLE;
+  backlightChannel.timer_sel = kBacklightTimer;
+  backlightChannel.duty = 0;
+  backlightChannel.hpoint = 0;
+  if (ledc_channel_config(&backlightChannel) != ESP_OK) return false;
   if (!frame.allocate()) return false;
   transferDone = xSemaphoreCreateBinary();
   strip = static_cast<uint16_t *>(heap_caps_malloc(
@@ -105,7 +126,18 @@ bool DisplayDriver::begin() {
 
 bool DisplayDriver::ready() { return initialized && !faulted; }
 void DisplayDriver::setAwake(bool awake) {
-  gpio_set_level(static_cast<gpio_num_t>(BoardPins::TFT_BACKLIGHT), awake && ready());
+  backlightOn = awake && ready();
+  const uint32_t duty = backlightOn
+      ? (static_cast<uint32_t>(screenBrightness) * 255 + 50) / 100
+      : 0;
+  ledc_set_duty(kBacklightSpeed, kBacklightChannel, duty);
+  ledc_update_duty(kBacklightSpeed, kBacklightChannel);
+}
+bool DisplayDriver::setBrightness(uint8_t percent) {
+  screenBrightness = percent > 100 ? 100 : percent;
+  if (!ready()) return false;
+  setAwake(backlightOn);
+  return true;
 }
 bool DisplayDriver::setRotation(bool rotated180) {
   if (!ready()) return false;

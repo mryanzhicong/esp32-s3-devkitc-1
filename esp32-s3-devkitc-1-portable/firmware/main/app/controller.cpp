@@ -225,7 +225,10 @@ AppController::InitializationStatus AppController::begin() {
   config.pull_up_en = GPIO_PULLUP_ENABLE;
   inputReady = gpio_config(&config) == ESP_OK;
   const bool display = DisplayDriver::begin();
-  if (display) DisplayDriver::setRotation(settings.screenRotated);
+  if (display) {
+    DisplayDriver::setRotation(settings.screenRotated);
+    DisplayDriver::setBrightness(settings.screenBrightness);
+  }
   const bool light = RgbLight::begin();
   RgbLight::set(settings.lightEnabled, settings.lightColor, settings.lightBrightness);
   AudioOutput::setEnabled(settings.soundEnabled);

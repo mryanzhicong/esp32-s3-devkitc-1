@@ -48,8 +48,10 @@ const char *apply(Settings::Values &settings, const Request &request) {
   const auto value = request.value;
   const bool voice = option.key == Key::VoiceEnabled;
   const bool rotate = option.key == Key::ScreenRotated;
+  const bool brightness = option.key == Key::ScreenBrightness;
   if (voice && !VoiceAssistant::setEnabled(value)) return "语音忙碌或不可用";
   if (rotate && !DisplayDriver::setRotation(value)) return "屏幕旋转失败";
+  if (brightness && !DisplayDriver::setBrightness(value)) return "屏幕亮度设置失败";
   const bool light = option.key == Key::LightEnabled || option.key == Key::LightColor ||
                      option.key == Key::LightBrightness;
   const bool lightEnabled = option.key == Key::LightEnabled ? value != 0 : settings.lightEnabled;
@@ -59,6 +61,7 @@ const char *apply(Settings::Values &settings, const Request &request) {
   if (!Settings::save(option.key, value)) {
     if (voice) VoiceAssistant::setEnabled(settings.voiceEnabled);
     if (rotate) DisplayDriver::setRotation(settings.screenRotated);
+    if (brightness) DisplayDriver::setBrightness(settings.screenBrightness);
     if (light) RgbLight::set(settings.lightEnabled, settings.lightColor, settings.lightBrightness);
     return "写入设备设置失败";
   }
@@ -157,6 +160,8 @@ esp_err_t Control::state(httpd_req_t *req) {
     cJSON_AddStringToObject(root, "wifi", wifi.message);
     cJSON_AddStringToObject(root, "ssid", wifi.ssid);
     cJSON_AddStringToObject(root, "ip", wifi.ip);
+    cJSON_AddNumberToObject(root, "rssi", wifi.rssi);
+    cJSON_AddNumberToObject(root, "signalBars", wifi.signalBars);
     cJSON_AddBoolToObject(root, "rtc", clock.rtcReady);
     cJSON_AddBoolToObject(root, "ntp", clock.ntpSynced);
     cJSON_AddStringToObject(root, "voiceStatus", voice.message);
@@ -173,6 +178,16 @@ esp_err_t Control::state(httpd_req_t *req) {
     cJSON_AddNumberToObject(root, "ramFree", resources.ramFree);
     cJSON_AddNumberToObject(root, "psramFree", resources.psramFree);
     cJSON_AddNumberToObject(root, "flashBytes", resources.flashBytes);
+    auto *partitions = cJSON_AddArrayToObject(root, "partitions");
+    for (uint8_t i = 0; i < resources.partitionCount; ++i) {
+      auto *item = cJSON_CreateObject();
+      cJSON_AddStringToObject(item, "label", resources.partitions[i].label);
+      cJSON_AddStringToObject(item, "type", resources.partitions[i].type);
+      cJSON_AddNumberToObject(item, "offset", resources.partitions[i].offset);
+      cJSON_AddNumberToObject(item, "used", resources.partitions[i].used);
+      cJSON_AddNumberToObject(item, "total", resources.partitions[i].total);
+      cJSON_AddItemToArray(partitions, item);
+    }
     cJSON_AddNumberToObject(root, "uptime", resources.uptimeSeconds);
     auto *prefs = cJSON_AddObjectToObject(root, "settings");
     auto *limits = cJSON_AddObjectToObject(root, "settingLimits");

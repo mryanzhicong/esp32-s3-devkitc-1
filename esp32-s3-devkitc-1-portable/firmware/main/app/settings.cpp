@@ -14,6 +14,7 @@ constexpr Descriptor entries[] = {
     {Key::ScreenRotated, "rotate", "rotate-screen", 1, nullptr, &Values::screenRotated},
     {Key::VoiceEnabled, "voice", "voice-on", 1, nullptr, &Values::voiceEnabled},
     {Key::GatewayProtocol, "gatewayProtocol", "gateway-proto", 1, &Values::gatewayProtocol, nullptr},
+    {Key::ScreenBrightness, "screenBrightness", "screen-bright", 100, &Values::screenBrightness, nullptr},
 };
 static_assert(sizeof(entries) / sizeof(entries[0]) == KEY_COUNT);
 static_assert([] {
@@ -35,7 +36,7 @@ Settings::Values Settings::load() {
       case Key::SoundEnabled: fallback = store.getBool("chime-on", fallback); break;
       case Key::Volume: fallback = store.getUChar("chime-vol", fallback); break;
       case Key::ScreenTimeout: {
-        constexpr uint8_t oldToNew[] = {0, 0, 1, 4, 5, SCREEN_TIMEOUT_OFF};
+        constexpr uint8_t oldToNew[] = {0, 1, 2, 3, 4, 5, SCREEN_TIMEOUT_OFF};
         const auto old = store.getUChar("screen-off", 0xff);
         if (old < sizeof(oldToNew)) fallback = oldToNew[old];
         break;
