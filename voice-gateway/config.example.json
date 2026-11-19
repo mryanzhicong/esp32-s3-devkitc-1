@@ -2,7 +2,7 @@
   "server": {
     "host": "127.0.0.1",
     "port": 8766,
-    "mode": "websocket",
+    "mode": "all",
     "device_token": "CHANGE_THIS_TO_A_LONG_RANDOM_VALUE",
     "max_record_seconds": 15,
     "max_concurrent_turns": 2,
@@ -21,6 +21,93 @@
     "text_chunk_chars": 24
   },
   "providers": {
+    "deepseek": {
+      "api_key": "",
+      "llm": {
+        "protocol": "openai",
+        "base_url": "https://api.deepseek.com",
+        "timeout_seconds": 60,
+        "options": {
+          "model": "deepseek-flash"
+        }
+      },
+      "stt": {
+        "protocol": "deepseek",
+        "endpoint_url": "https://api.deepseek.com/v1/tools/asr",
+        "timeout_seconds": 60
+      },
+      "tts": {
+        "http": {
+          "protocol": "deepseek",
+          "endpoint_url": "https://api.deepseek.com/v1/tools/tts",
+          "timeout_seconds": 60,
+          "options": {
+            "voice_id": "stella"
+          }
+        },
+        "ws": {
+          "protocol": "deepseek",
+          "endpoint_url": "wss://api.deepseek.com/v1/tools/tts",
+          "timeout_seconds": 60,
+          "options": {
+            "voice_id": "stella"
+          }
+        }
+      }
+    },
+    "qwen": {
+      "api_key": "",
+      "llm": {
+        "protocol": "openai",
+        "base_url": "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/responses",
+        "timeout_seconds": 60,
+        "options": {
+          "model": "qwen4-max"
+        }
+      },
+      "stt": {
+        "http": {
+          "protocol": "dashscope",
+          "endpoint_url": "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+          "timeout_seconds": 60,
+          "options": {
+            "model": "qwen-audio-3.1-asr-flash",
+            "language_hints": ["zh"]
+          }
+        },
+        "ws": {
+          "protocol": "dashscope",
+          "endpoint_url": "wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference",
+          "timeout_seconds": 60,
+          "options": {
+            "model": "qwen-audio-3.1-asr-flash-streaming",
+            "language_hints": ["zh"]
+          }
+        }
+      },
+      "tts": {
+        "http": {
+          "protocol": "dashscope",
+          "endpoint_url": "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer",
+          "timeout_seconds": 60,
+          "options": {
+            "model": "qwen-audio-3.1-tts-plus",
+            "voice": "YOUR_VOICE_ID",
+            "sample_rate": 24000
+          }
+        },
+        "ws": {
+          "protocol": "dashscope",
+          "endpoint_url": "wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference",
+          "timeout_seconds": 60,
+          "options": {
+            "model": "qwen-audio-3.1-tts-plus",
+            "voice": "YOUR_VOICE_ID",
+            "sample_rate": 24000
+          }
+        }
+      }
+    },
     "senseaudio": {
       "api_key": "",
       "stt": {
@@ -64,40 +151,6 @@
           }
         }
       }
-    },
-    "deepseek": {
-      "api_key": "",
-      "llm": {
-        "protocol": "openai",
-        "base_url": "https://api.deepseek.com",
-        "timeout_seconds": 60,
-        "options": {
-          "model": "deepseek-flash"
-        }
-      },
-      "stt": {
-        "protocol": "deepseek",
-        "endpoint_url": "https://api.deepseek.com/v1/tools/asr",
-        "timeout_seconds": 60
-      },
-      "tts": {
-        "http": {
-          "protocol": "deepseek",
-          "endpoint_url": "https://api.deepseek.com/v1/tools/tts",
-          "timeout_seconds": 60,
-          "options": {
-            "voice_id": "stella"
-          }
-        },
-        "ws": {
-          "protocol": "deepseek",
-          "endpoint_url": "wss://api.deepseek.com/v1/tools/tts",
-          "timeout_seconds": 60,
-          "options": {
-            "voice_id": "stella"
-          }
-        }
-      }
     }
   },
   "pipelines": {
@@ -107,9 +160,9 @@
       "tts": "deepseek.tts.http"
     },
     "ws": {
-      "stt": "senseaudio.stt.ws",
-      "llm": "deepseek.llm",
-      "tts": "senseaudio.tts.ws"
+      "stt": "qwen.stt.ws",
+      "llm": "qwen.llm",
+      "tts": "qwen.tts.ws"
     }
   }
 }

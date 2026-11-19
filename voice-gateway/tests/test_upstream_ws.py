@@ -13,6 +13,7 @@ from websockets.asyncio.server import serve
 from gateway.errors import GatewayError, public_error
 from helpers import collect_text, config, headers, running
 from test_providers import build, nothing, pcm_frames
+from test_ws import record
 
 
 def free_port():
@@ -102,7 +103,7 @@ def test_device_sees_stage_and_status(caplog):
     thread.start()
     try:
         settings = config("ws")
-        settings["providers"]["senseaudio"]["tts"]["ws"]["endpoint_url"] = url(server, "/ws/v1/t2a_v2")
+        settings["providers"]["qwen"]["tts"]["ws"]["endpoint_url"] = url(server, "/api-ws/v1/inference")
         with running(settings) as (app, client):
             pipeline = app.state.pipelines["ws"]
             # running() installs fakes; put the real TTS adapter back.
@@ -116,5 +117,81 @@ def test_device_sees_stage_and_status(caplog):
         assert '"status": 404' in caplog.text
     finally:
         loop.call_soon_threadsafe(server.close)
+        asyncio.run_coroutine_threadsafe(server.wait_closed(), loop).result(5)
         loop.call_soon_threadsafe(loop.stop)
         thread.join(5)
+        loop.close()
+
+
+async def dashscope_protocol(ws):
+    """Minimal Bailian WS implementation: ASR returns one sentence, TTS returns PCM."""
+    task = None
+    async for raw in ws:
+        if isinstance(raw, (bytes, bytearray)):
+            continue
+        message = json.loads(raw)
+        header, payload = message["header"], message["payload"]
+        action, task_id = header["action"], header["task_id"]
+        if action == "run-task":
+            task = payload["task"]
+            await ws.send(json.dumps({"header": {"event": "task-started", "task_id": task_id}}))
+        elif action == "continue-task" and task == "tts":
+            await ws.send(b"\x01\x00" * 100)
+            await ws.send(json.dumps({"header": {"event": "result-generated", "task_id": task_id},
+                                      "payload": {"output": {"type": "sentence-end"}}}))
+        elif action == "finish-task":
+            if task == "asr":
+                await ws.send(json.dumps({
+                    "header": {"event": "result-generated", "task_id": task_id},
+                    "payload": {"output": {"sentence": {"sentence_id": 1, "text": "你好",
+                                                        "sentence_end": True}}}}))
+            await ws.send(json.dumps({"header": {"event": "task-finished", "task_id": task_id}}))
+
+
+def read_turn(socket):
+    """Read one turn, acknowledging audio, and keep the transcript."""
+    audio, transcript, controls = 0, None, []
+    while True:
+        event = socket.receive()
+        if event.get("bytes") is not None:
+            audio += len(event["bytes"])
+            socket.send_json({"type": "ack", "bytes": audio})
+            continue
+        control = json.loads(event["text"])
+        assert control["type"] != "error", control
+        controls.append(control["type"])
+        if control["type"] == "transcript":
+            transcript = control["text"]
+        if control["type"] == "done":
+            return audio, transcript, controls
+
+
+def test_gateway_ws_end_to_end_with_qwen():
+    """qwen.stt.ws -> fake LLM -> qwen.tts.ws against a real local WS server."""
+    loop = asyncio.new_event_loop()
+    server = loop.run_until_complete(run_server(dashscope_protocol))
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    try:
+        settings = config("ws")
+        endpoint = url(server, "/api-ws/v1/inference")
+        settings["providers"]["qwen"]["stt"]["ws"]["endpoint_url"] = endpoint
+        settings["providers"]["qwen"]["tts"]["ws"]["endpoint_url"] = endpoint
+        with running(settings) as (app, client):
+            stages = app.state.settings.pipelines["ws"]
+            pipeline = app.state.pipelines["ws"]
+            pipeline.stt = stages["stt"].adapter(stages["stt"].config, None)
+            pipeline.tts = stages["tts"].adapter(stages["tts"].config, None)
+            with client.websocket_connect("/ws/v1/turn", headers=headers()) as socket:
+                socket.receive_json()
+                record(socket)
+                audio, transcript, controls = read_turn(socket)
+    finally:
+        loop.call_soon_threadsafe(server.close)
+        asyncio.run_coroutine_threadsafe(server.wait_closed(), loop).result(5)
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(5)
+        loop.close()
+    assert transcript == "你好"
+    assert audio > 0
+    assert controls == ["thinking", "transcript", "audio_start", "audio_end", "done"]

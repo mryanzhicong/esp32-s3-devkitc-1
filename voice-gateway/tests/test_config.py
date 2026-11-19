@@ -2,7 +2,7 @@ import pytest
 
 from gateway.app import create_app
 from gateway.config import validate
-from gateway.providers import deepseek, senseaudio
+from gateway.providers import dashscope, deepseek, senseaudio
 from helpers import config
 
 
@@ -30,7 +30,7 @@ def test_example_routes_resolve_to_adapters():
     pipelines = validate(config("both")).pipelines
     http, ws = pipelines["http"], pipelines["ws"]
     assert (http["stt"].adapter, http["tts"].adapter) == (deepseek.ASR, deepseek.HttpTTS)
-    assert (ws["stt"].adapter, ws["tts"].adapter) == (senseaudio.StreamingASR, senseaudio.StreamingTTS)
+    assert (ws["stt"].adapter, ws["tts"].adapter) == (dashscope.StreamingASR, dashscope.StreamingTTS)
 
 
 def test_only_selected_pipeline_is_validated():
@@ -95,6 +95,7 @@ def test_unsupported_provider_options_are_rejected(path, key, value):
 @pytest.mark.parametrize("key,value", [("speed", 3.0), ("vol", 0), ("pitch", 13), ("sample_rate", 48000), ("model", "")])
 def test_senseaudio_tts_ranges(key, value):
     settings = config("ws")
+    settings["pipelines"]["ws"]["tts"] = "senseaudio.tts.ws"
     settings["providers"]["senseaudio"]["tts"]["ws"]["options"][key] = value
     with pytest.raises(ValueError, match=key):
         validate(settings)

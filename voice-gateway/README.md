@@ -33,7 +33,8 @@ gateway/
 │       ├── base.py                     # 接口、公共字段与上游辅助
 │       ├── openai.py                   # OpenAI 兼容 LLM（SSE）
 │       ├── senseaudio.py               # SenseAudio ASR / TTS（WS 与 HTTP）
-│       └── deepseek.py                 # DeepSeek ASR / TTS
+│       ├── deepseek.py                 # DeepSeek ASR / TTS
+│       └── dashscope.py                # 千问（百炼）ASR / TTS（WS 与 HTTP）
 ├── tests/
 │   ├── helpers.py                      # 测试配置与模拟 provider
 │   ├── test_config.py                  # 配置校验
@@ -42,7 +43,8 @@ gateway/
 │   ├── test_ws.py                      # WS 接口与流控
 │   ├── test_modes.py                   # http / ws / both 模式
 │   ├── test_upstream_ws.py             # 上游 WebSocket 握手、断开、超时
-│   └── test_providers.py               # 上游协议格式
+│   ├── test_providers.py               # 上游协议格式
+│   └── test_dashscope.py               # 千问 ASR / TTS 协议与配置
 ├── deploy/
 │   ├── apache.conf.example             # Apache 反向代理配置
 │   └── voice-gateway.service.example   # systemd 服务配置
@@ -262,7 +264,7 @@ vendor.stage.variant    例如 deepseek.tts.ws、senseaudio.tts.http
 
 | 字段 | 说明 |
 | --- | --- |
-| `protocol` | 适配器协议：`openai`、`senseaudio`、`deepseek` |
+| `protocol` | 适配器协议：`openai`、`senseaudio`、`deepseek`、`dashscope` |
 | `endpoint_url` | STT/TTS 的完整 URL；LLM 使用 `base_url` |
 | `api_key` | 直接写入的密钥；留空则不发送认证头。可放在 vendor 层作为默认值，stage 内同名值优先 |
 | `timeout_seconds` | 该阶段超时，1–120 秒 |
@@ -275,17 +277,19 @@ vendor.stage.variant    例如 deepseek.tts.ws、senseaudio.tts.http
 | `llm` | `openai` | — | Chat Completions（SSE） |
 | `stt` | `senseaudio` | 实时识别，仅 16 kHz | 文件转写 |
 | `stt` | `deepseek` | — | 整段识别 |
+| `stt` | `dashscope` | 千问实时识别，任意采样率 | 千问整段识别 |
 | `tts` | `senseaudio` | 流式合成 | 一次性合成 |
 | `tts` | `deepseek` | 流式合成 | 整段合成（请求 PCM） |
+| `tts` | `dashscope` | 流式合成（文本增量输入） | 流式合成（SSE 返回 Base64 PCM） |
 
 SenseAudio TTS 的 `speed` 为 0.5–2、`vol` 为 0.01–10、`pitch` 为 −12–12，`sample_rate` 取 8000/16000/22050/24000/32000/44100。
 
 示例配置的路由是：
 
 - HTTP：`deepseek.stt` → `deepseek.llm` → `deepseek.tts.http`（三项都是 DeepSeek 原生 HTTP 接口）
-- WS：`senseaudio.stt.ws` → `deepseek.llm` → `senseaudio.tts.ws`（WS 需要流式 ASR）
+- WS：`qwen.stt.ws` → `deepseek.llm` → `qwen.tts.ws`（WS 需要流式 ASR；SenseAudio 停服后由千问承担）
 
-WS 模式要求流式 ASR：DeepSeek ASR 和 SenseAudio 文件转写都是整段接口，**WS 模式不接受 `deepseek.stt` 和 `senseaudio.stt.http`**，配置校验会直接报错。需要它们时请配置在 `pipelines.http`。DeepSeek ASR 只接受 8000/16000/22050/24000/32000/44100/48000 Hz 的录音，其他采样率返回 422。
+WS 模式要求流式 ASR：DeepSeek ASR、SenseAudio 文件转写和千问整段识别都是非流式接口，**WS 模式不接受 `deepseek.stt`、`senseaudio.stt.http` 和 `qwen.stt.http`**，配置校验会直接报错。需要它们时请配置在 `pipelines.http`。DeepSeek ASR 只接受 8000/16000/22050/24000/32000/44100/48000 Hz 的录音，其他采样率返回 422；千问 ASR 接受任意采样率。
 
 DeepSeek TTS 固定输出 24 kHz 单声道 PCM。HTTP 适配器也请求 `pcm` 格式，由网关自己封装 WAV，避免流式 WAV 头的长度字段问题。
 
@@ -293,15 +297,44 @@ DeepSeek ASR 没有 `model`、`language` 参数；DeepSeek TTS 只接受 `voice_
 
 DeepSeek LLM 的 `options.model` 使用 `deepseek-flash`（V4.1-Flash）；ASR/TTS 是独立的 `/v1/tools/asr`、`/v1/tools/tts` 工具接口，不设置 `model`。如果改用 Chat Completions 的 `deepseek-flash` 内置工具方式来串联语音能力，那是另一套请求形态，不是当前网关的独立工具 API 路径。
 
+#### 千问 / 百炼
+
+千问语音接口走阿里云百炼（Model Studio）。在百炼控制台获取 API Key 和业务空间 ID，地域选华北 2（北京）。域名有两种写法：
+
+- 专属域名：`{WorkspaceId}.cn-beijing.maas.aliyuncs.com`（文档建议使用）
+- 旧域名：`dashscope.aliyuncs.com`（示例配置使用；模板里不能写 `{WorkspaceId}` 占位符）
+
+四个接口的路径：
+
+| 接口 | 路径 |
+| --- | --- |
+| WS ASR、WS TTS | `/api-ws/v1/inference`（两者共用，靠 `run-task` 里的 `task` 区分） |
+| HTTP ASR | `/api/v1/services/aigc/multimodal-generation/generation` |
+| HTTP TTS | `/api/v1/services/audio/tts/SpeechSynthesizer` |
+| LLM | `/compatible-mode/v1`（OpenAI 兼容） |
+
+模型与参数：
+
+- ASR：WS 用 `qwen-audio-3.1-asr-flash-streaming`，HTTP 用 `qwen-audio-3.1-asr-flash`。
+- TTS：`qwen-audio-3.1-tts-flash`，`voice` 以账号可用音色为准（示例配置用占位 `YOUR_VOICE_ID`）。`sample_rate` 取 8000/16000/22050/24000/44100/48000，HTTP TTS 还多一个 12000；`volume` 为 0–100，`rate`、`pitch` 为 0.5–2.0。
+- ASR 可选 `language_hints`（最多 4 个）和 `keep_dialect`；WS ASR 另有 `vad_model`（`near_meeting_16k` / `far_field_meeting_16k`）和 `max_sentence_silence`（200–6000 ms）。
+- LLM 使用 OpenAI 兼容地址，`protocol` 填 `openai`，模型名以控制台为准（示例为 `qwen-plus`）。
+
+HTTP ASR 把整段录音封装成 WAV 后以 Base64 Data URI 提交，上游限制单条不超过 5 分钟；网关自身的 HTTP 请求体上限是 3 MiB，16 kHz 单声道约 98 秒，实际以这个为界。
+
+WS TTS 在收到第一个文本块后才建立连接，避免模型首 token 较慢时耗尽上游 23 秒的空闲窗口；但两次文本提交之间超过 23 秒时上游仍会断开，设备可能在播放中途收到 `UPSTREAM_CLOSED`。WS ASR 和 WS TTS 都不跨轮复用连接。
+
 如果 WS 想用 DeepSeek TTS，只切换 TTS 一项即可：
 
 ```json
 "ws": {
-  "stt": "senseaudio.stt.ws",
+  "stt": "qwen.stt.ws",
   "llm": "deepseek.llm",
   "tts": "deepseek.tts.ws"
 }
 ```
+
+HTTP 想改用千问时，`pipelines.http` 换成 `qwen.stt.http`、`qwen.llm`（或继续用 `deepseek.llm`）、`qwen.tts.http`。
 
 修改配置后运行：
 
@@ -1027,19 +1060,27 @@ curl -i http://127.0.0.1:8766/health
 
 设备只收到 `Voice service unavailable` 时，说明是未归类的异常，查看服务日志中的 `details`。
 
-### TTS 业务错误
+### 业务错误来源
 
-`TTS rejected the request` 表示上游拒绝了请求：SenseAudio 返回非零 `base_resp.status_code` 或 `task_failed`（WS 与 HTTP 都检查），DeepSeek WS 的 `finish.code` 不是 `success`。上游返回非 2xx 时为 `UPSTREAM_HTTP`。服务日志的 `details` 保留以下诊断字段：
+`PROVIDER_REJECTED` 有四种来源：
+
+- SenseAudio 返回非零 `base_resp.status_code` 或 `task_failed`（WS 与 HTTP 都检查）；
+- DeepSeek WS 的 `finish.code` 不是 `success`；
+- 千问 WS 的 `task-failed` 事件（`header.error_code`）；
+- 千问 HTTP 200 响应体或 SSE 事件中出现 `code`（且不带音频 / `finish_reason`）。
+
+上游返回非 2xx 时为 `UPSTREAM_HTTP`。服务日志的 `details` 保留以下诊断字段：
 
 | 字段 | 用途 |
 | --- | --- |
 | `provider`、`event`、`status_code` | 上游阶段、事件和数值错误码 |
-| `status`、`code` | HTTP 状态码及上游错误体中的错误码（如 DeepSeek 的 `invalid_input`） |
+| `status`、`code` | HTTP 状态码及上游错误体中的错误码（如 DeepSeek 的 `invalid_input`、千问的 `InvalidParameter`） |
+| `error_code`、`task_id` | 千问 WS `task-failed` 的错误码与任务编号 |
 | `trace_id`、`request_id` | 上游提供且符合长度及字符限制的追踪编号 |
 | `tts_text_chunks`、`tts_text_chars` | 已送入 TTS 的文本片段数和字符数 |
 | `tts_audio_bytes` | 已收到上游音频的字节数 |
 
-这些诊断字段只写入服务端脱敏日志，设备仍接收固定错误码与简短消息。上游 `status_msg`、错误消息、响应正文、对话文本和音频内容不写入上述诊断。
+这些诊断字段只写入服务端脱敏日志，设备仍接收固定错误码与简短消息。上游 `status_msg`、`error_message`、错误消息、响应正文、对话文本和音频内容不写入上述诊断。
 
 `sent_bytes` 和 `ack_bytes` 是网关到设备的计数；`tts_audio_bytes` 是上游到网关的计数。发送窗口满时，网关仍在有界缓存内继续读取上游音频，因此未确认字节数接近窗口上限不等于 ACK 故障。结合错误类别判断是上游拒绝、播放确认超时还是其他异常。
 
@@ -1067,6 +1108,6 @@ python -m pytest tests -q
 - 配置：模式选择、各适配器的字段与取值范围、密钥继承、明文传输限制。
 - 音频与管线：流式 WAV 头、立体声下混、分句、回复截断、空白片段过滤、设备阻塞时继续读取上游。
 - HTTP / WS v1 接口：历史、限流、失败清理、流控、取消、断线回收、部分音频输出后的失败与重连。
-- 上游协议：按 DeepSeek 与 SenseAudio 官方文档构造的请求格式、PCM 拼接、`base_resp` 与 `finish.code` 错误、诊断脱敏。
+- 上游协议：按 DeepSeek、SenseAudio 和千问官方文档构造的请求格式、PCM 拼接、`base_resp`、`finish.code`、`task-failed`、SSE Base64 音频与诊断脱敏。
 
 模拟上游无法发现真实服务的行为差异。修改 provider 后，应按第 8 节用真实密钥完成一次文字和语音测试。

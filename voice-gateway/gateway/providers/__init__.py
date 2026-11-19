@@ -2,13 +2,14 @@
 
 from urllib.parse import urlsplit
 
-from . import deepseek, openai, senseaudio
+from . import dashscope, deepseek, openai, senseaudio
 from .base import LLM, STT, TTS, Provider
 
 ADAPTERS: tuple[type[Provider], ...] = (
     openai.Chat,
     senseaudio.StreamingASR, senseaudio.FileASR, senseaudio.StreamingTTS, senseaudio.HttpTTS,
     deepseek.ASR, deepseek.StreamingTTS, deepseek.HttpTTS,
+    dashscope.StreamingASR, dashscope.FileASR, dashscope.StreamingTTS, dashscope.HttpTTS,
 )
 
 

@@ -73,7 +73,7 @@ def test_deepseek_asr_empty_text_is_no_speech():
 def test_deepseek_http_tts_requests_pcm_and_streams_it():
     def upstream(request):
         body = json.loads(request.content)
-        assert body == {"text": "你好", "voice_id": "stella", "format": "pcm"}
+        assert body == {"text": "你好", "voice_id": tts.config.voice_id, "format": "pcm"}
         return httpx.Response(200, content=b"\x01\x00" * 3000)
 
     tts = build("http", "tts", transport=upstream)
@@ -114,7 +114,7 @@ def test_deepseek_ws_tts_url_events_and_pcm(monkeypatch):
     asyncio.run(tts.synthesize(collect_text("你好"), output))
     assert b"".join(audio) == b"\x01\x00\x02\x00"
     url, headers = urls[0]
-    assert url == "wss://api.deepseek.com/v1/tools/tts?voice_id=stella&format=pcm"
+    assert url == f"wss://api.deepseek.com/v1/tools/tts?voice_id={tts.config.voice_id}&format=pcm"
     assert [json.loads(frame) for frame in sockets[0].sent] == [{"event": "text", "text": "你好"},
                                                                 {"event": "finish_text"}]
     assert sockets[0].closed
@@ -139,8 +139,8 @@ def test_senseaudio_file_asr_form():
     def upstream(request):
         assert request.url.path == "/v1/audio/transcriptions"
         content = request.content
-        assert b'name="model"\r\n\r\nsenseaudio-asr-1.5-260319' in content
-        assert b'name="language"\r\n\r\nzh' in content
+        assert f'name="model"\r\n\r\n{stt.config.model}'.encode() in content
+        assert f'name="language"\r\n\r\n{stt.config.language}'.encode() in content
         return httpx.Response(200, json={"text": "你好"})
 
     stt = build("http", "stt", route="senseaudio.stt.http", transport=upstream)
@@ -154,7 +154,7 @@ def test_senseaudio_http_tts_body_and_base_resp():
         bodies.append(json.loads(request.content))
         return httpx.Response(200, json={"data": {"audio": "01000200", "status": 2},
                                          "extra_info": {"audio_format": "pcm", "audio_channel": 1,
-                                                        "audio_sample_rate": 32000},
+                                                        "audio_sample_rate": tts.config.sample_rate},
                                          "base_resp": {"status_code": 0, "status_msg": "success"}})
 
     tts = build("http", "tts", route="senseaudio.tts.http", transport=ok)
@@ -162,8 +162,9 @@ def test_senseaudio_http_tts_body_and_base_resp():
     asyncio.run(tts.synthesize(collect_text("你", "好"), output))
     assert b"".join(audio) == b"\x01\x00\x02\x00"
     assert bodies[0]["text"] == "你好" and bodies[0]["stream"] is False
-    assert bodies[0]["audio_setting"] == {"format": "pcm", "sample_rate": 32000, "channel": 1}
-    assert bodies[0]["voice_setting"]["voice_id"] == "YOUR_VOICE_ID"
+    assert bodies[0]["audio_setting"] == {"format": "pcm", "sample_rate": tts.config.sample_rate,
+                                          "channel": 1}
+    assert bodies[0]["voice_setting"]["voice_id"] == tts.config.voice_id
 
     def rejected(request):
         return httpx.Response(200, json={"trace_id": "trace_0123456789",
@@ -198,7 +199,7 @@ def senseaudio_socket(kind):
 
 def test_senseaudio_streaming_asr_segments_and_upload(monkeypatch):
     sockets, urls = fake_ws(monkeypatch, senseaudio_socket("stt"))
-    stt = build("ws", "stt")
+    stt = build("ws", "stt", route="senseaudio.stt.ws")
     ready = []
 
     async def on_ready():
@@ -207,7 +208,7 @@ def test_senseaudio_streaming_asr_segments_and_upload(monkeypatch):
     text = asyncio.run(stt.transcribe(16000, pcm_frames(b"\x00\x00" * 1600, b"\x00\x00" * 1600), on_ready))
     assert text == "你好，世界" and ready == [True]
     start = json.loads(sockets[0].sent[0])
-    assert start == {"event": "task_start", "model": "senseaudio-asr-deepthink-1.5-260319",
+    assert start == {"event": "task_start", "model": stt.config.model,
                      "audio_setting": {"format": "pcm", "sample_rate": 16000, "channel": 1}}
     assert [len(frame) for frame in sockets[0].sent[1:3]] == [3200, 3200]
     assert json.loads(sockets[0].sent[3]) == {"event": "task_finish"}
@@ -216,13 +217,15 @@ def test_senseaudio_streaming_asr_segments_and_upload(monkeypatch):
 
 def test_senseaudio_streaming_tts_joins_fragments(monkeypatch):
     sockets, urls = fake_ws(monkeypatch, senseaudio_socket("tts"))
-    tts = build("ws", "tts", api_key="sk-sense")
+    tts = build("ws", "tts", route="senseaudio.tts.ws", api_key="sk-sense")
     audio, output = gather_output()
     asyncio.run(tts.synthesize(collect_text("你好"), output))
     assert b"".join(audio) == b"\x01\x00\x02\x00"
     events = [json.loads(frame)["event"] for frame in sockets[0].sent]
     assert events == ["task_start", "task_continue", "task_finish"]
-    assert json.loads(sockets[0].sent[0])["audio_setting"] == {"format": "pcm", "sample_rate": 32000, "channel": 1}
+    assert json.loads(sockets[0].sent[0])["audio_setting"] == {"format": "pcm",
+                                                              "sample_rate": tts.config.sample_rate,
+                                                              "channel": 1}
     assert urls[0][1] == {"Authorization": "Bearer sk-sense", "Content-Type": "application/json"}
 
 
@@ -237,7 +240,7 @@ def test_senseaudio_tts_rejects_wrong_format(monkeypatch):
 
     fake_ws(monkeypatch, lambda: FakeSocket(reply, opening=[{"event": "connected_success"}]))
     with pytest.raises(BaseExceptionGroup) as caught:
-        asyncio.run(build("ws", "tts").synthesize(collect_text("你好"), gather_output()[1]))
+        asyncio.run(build("ws", "tts", route="senseaudio.tts.ws").synthesize(collect_text("你好"), gather_output()[1]))
     assert public_error(caught.value).code == "AUDIO_FORMAT"
 
 

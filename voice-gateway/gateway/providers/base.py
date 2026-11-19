@@ -176,9 +176,11 @@ async def rejected(response: httpx.Response, label: str) -> GatewayError:
 
 
 @asynccontextmanager
-async def post_stream(client: httpx.AsyncClient, config: StageConfig, label: str, url: str | None = None, **kwargs):
+async def post_stream(client: httpx.AsyncClient, config: StageConfig, label: str, url: str | None = None,
+                      headers: dict | None = None, **kwargs):
     try:
-        async with client.stream("POST", url or config.url, headers=bearer(config.api_key),
+        merged = {**bearer(config.api_key), **(headers or {})}
+        async with client.stream("POST", url or config.url, headers=merged,
                                  timeout=timeout(config), **kwargs) as response:
             if not 200 <= response.status_code < 300:
                 raise await rejected(response, label)
@@ -187,8 +189,9 @@ async def post_stream(client: httpx.AsyncClient, config: StageConfig, label: str
         raise GatewayError("UPSTREAM_FAILED", f"{label} is unavailable") from exc
 
 
-async def post(client: httpx.AsyncClient, config: StageConfig, label: str, **kwargs) -> bytes:
-    async with post_stream(client, config, label, **kwargs) as response:
+async def post(client: httpx.AsyncClient, config: StageConfig, label: str,
+               headers: dict | None = None, **kwargs) -> bytes:
+    async with post_stream(client, config, label, headers=headers, **kwargs) as response:
         data = bytearray()
         async for chunk in response.aiter_bytes():
             if len(data) + len(chunk) > MAX_RESPONSE:
