@@ -328,7 +328,7 @@ class HttpTTSConfig(TTSBase):
 - 路由：`qwen.stt.http`、`qwen.stt.ws`、`qwen.tts.http`、`qwen.tts.ws`、`qwen.llm`。
 - 示例 `pipelines` 的调整：
   - `ws`：`qwen.stt.ws → deepseek.llm → qwen.tts.ws`，代替已停服的 SenseAudio。
-  - `http`：保持 `deepseek.stt → deepseek.llm → deepseek.tts.http`，这条链路已经用真实密钥验证过。README 会写明可以换成 `qwen.stt.http`、`qwen.tts.http`。
+  - `http`：保持 `deepseek.stt.http → deepseek.llm → deepseek.tts.http`，这条链路已经用真实密钥验证过。README 会写明可以换成 `qwen.stt.http`、`qwen.tts.http`。
   - SenseAudio 的配置保留，服务恢复后可以切回去。
 
 ## 4. 错误与诊断

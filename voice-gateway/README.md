@@ -286,10 +286,10 @@ SenseAudio TTS 的 `speed` 为 0.5–2、`vol` 为 0.01–10、`pitch` 为 −12
 
 示例配置的路由是：
 
-- HTTP：`deepseek.stt` → `deepseek.llm` → `deepseek.tts.http`（三项都是 DeepSeek 原生 HTTP 接口）
+- HTTP：`deepseek.stt.http` → `deepseek.llm` → `deepseek.tts.http`（三项都是 DeepSeek 原生 HTTP 接口）
 - WS：`qwen.stt.ws` → `deepseek.llm` → `qwen.tts.ws`（WS 需要流式 ASR；SenseAudio 停服后由千问承担）
 
-WS 模式要求流式 ASR：DeepSeek ASR、SenseAudio 文件转写和千问整段识别都是非流式接口，**WS 模式不接受 `deepseek.stt`、`senseaudio.stt.http` 和 `qwen.stt.http`**，配置校验会直接报错。需要它们时请配置在 `pipelines.http`。DeepSeek ASR 只接受 8000/16000/22050/24000/32000/44100/48000 Hz 的录音，其他采样率返回 422；千问 ASR 接受任意采样率。
+WS 模式要求流式 ASR：DeepSeek ASR、SenseAudio 文件转写和千问整段识别都是非流式接口，**WS 模式不接受 `deepseek.stt.http`、`senseaudio.stt.http` 和 `qwen.stt.http`**，配置校验会直接报错。需要它们时请配置在 `pipelines.http`。DeepSeek ASR 只接受 8000/16000/22050/24000/32000/44100/48000 Hz 的录音，其他采样率返回 422；千问 ASR 接受任意采样率。
 
 DeepSeek TTS 固定输出 24 kHz 单声道 PCM。HTTP 适配器也请求 `pcm` 格式，由网关自己封装 WAV，避免流式 WAV 头的长度字段问题。
 

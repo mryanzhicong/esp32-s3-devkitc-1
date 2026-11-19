@@ -32,9 +32,11 @@
         }
       },
       "stt": {
-        "protocol": "deepseek",
-        "endpoint_url": "https://api.deepseek.com/v1/tools/asr",
-        "timeout_seconds": 60
+        "http": {
+          "protocol": "deepseek",
+          "endpoint_url": "https://api.deepseek.com/v1/tools/asr",
+          "timeout_seconds": 60
+        }
       },
       "tts": {
         "http": {
@@ -155,7 +157,7 @@
   },
   "pipelines": {
     "http": {
-      "stt": "deepseek.stt",
+      "stt": "deepseek.stt.http",
       "llm": "deepseek.llm",
       "tts": "deepseek.tts.http"
     },

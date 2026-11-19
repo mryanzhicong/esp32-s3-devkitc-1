@@ -77,8 +77,8 @@ def test_api_key_is_inherited_and_env_field_is_rejected():
 
 @pytest.mark.parametrize("path,key,value", [
     (("deepseek", "tts", "http", "options"), "speed", 1.2),
-    (("deepseek", "stt"), "model", "unsupported"),
-    (("deepseek", "stt"), "language", "zh"),
+    (("deepseek", "stt", "http"), "model", "unsupported"),
+    (("deepseek", "stt", "http"), "language", "zh"),
     (("deepseek", "tts", "http", "options"), "sample_rate", 16000),
     (("deepseek", "tts", "http", "options"), "format", "wav"),
 ])
@@ -103,7 +103,7 @@ def test_senseaudio_tts_ranges(key, value):
 
 def test_ws_mode_requires_streaming_asr():
     settings = config("ws")
-    settings["pipelines"]["ws"]["stt"] = "deepseek.stt"
+    settings["pipelines"]["ws"]["stt"] = "deepseek.stt.http"
     with pytest.raises(ValueError, match="WebSocket streaming"):
         validate(settings)
     settings["pipelines"]["ws"]["stt"] = "senseaudio.stt.http"
