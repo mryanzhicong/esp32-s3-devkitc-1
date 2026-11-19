@@ -7,13 +7,12 @@
 #include "esp_sntp.h"
 #include "freertos/FreeRTOS.h"
 #include <stdio.h>
-#include <string.h>
 #include <sys/time.h>
 #include <time.h>
 namespace {
 portMUX_TYPE dataLock = portMUX_INITIALIZER_UNLOCKED;
 uint32_t syncCount = 0;
-char lastSync[9] = "--:--:--";
+time_t lastRtcSync = 0;
 bool ntpValidated = false;
 bool rtcWritePending = false;
 time_t rtcWriteTime = 0;
@@ -24,18 +23,21 @@ uint32_t lastNtpAt = 0;
 uint32_t lastRtcCheck = 0;
 uint32_t seenSyncs = 0;
 
-void recordNtpSync(time_t received) {
-  const time_t now = time(nullptr);
+void formatSyncTime(time_t value, char (&text)[20]) {
+  if (!value) return;
   struct tm local{};
-  if (!localtime_r(&now, &local)) return;
-  char syncedAt[sizeof lastSync];
-  if (!strftime(syncedAt, sizeof syncedAt, "%H:%M:%S", &local)) return;
+  if (localtime_r(&value, &local))
+    strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", &local);
+}
+
+void recordNtpSync(time_t received) {
   portENTER_CRITICAL(&dataLock);
-  memcpy(lastSync, syncedAt, sizeof lastSync);
   syncCount += 1;
   rtcWriteTime = received;
   rtcWritePending = true;
   portEXIT_CRITICAL(&dataLock);
+  char syncedAt[20] = {};
+  formatSyncTime(received, syncedAt);
   ESP_LOGI(LogTags::Clock, "UTC+8 sync %s", syncedAt);
 }
 
@@ -79,6 +81,8 @@ extern "C" void sntp_sync_time(struct timeval *received) {
   recordNtpSync(received->tv_sec);
 }
 
+bool ClockService::restoreFromRtc() { return Ds3231::restoreSystemClock(lastRtcSync); }
+
 bool ClockService::begin() {
   esp_sntp_config_t ntp=ESP_NETIF_SNTP_DEFAULT_CONFIG(AppSettings::NTP_SERVER);
   ntp.wait_for_sync = false;
@@ -106,6 +110,7 @@ void ClockService::update(uint32_t now) {
       portEXIT_CRITICAL(&dataLock);
       ESP_LOGW(LogTags::Clock, "DS3231 write-back failed");
     } else {
+      lastRtcSync = value;
       portENTER_CRITICAL(&dataLock);
       rtcWriteFailed = false;
       portEXIT_CRITICAL(&dataLock);
@@ -138,10 +143,12 @@ void ClockService::update(uint32_t now) {
   timeval tv{};
   tv.tv_sec = rtc;
   tv.tv_usec = 0;
-  if (settimeofday(&tv, nullptr) == 0)
+  if (settimeofday(&tv, nullptr) == 0) {
+    lastRtcSync = rtc;
     ESP_LOGI(LogTags::Clock, "RTC holdover: corrected %+lld s", diff);
-  else
+  } else {
     ESP_LOGW(LogTags::Clock, "RTC holdover correction failed");
+  }
 }
 ClockReading ClockService::reading() {
   ClockReading result;
@@ -151,8 +158,10 @@ ClockReading ClockService::reading() {
   portENTER_CRITICAL(&dataLock);
   result.ntpSynced=syncCount!=0;
   result.ntpSyncCount=syncCount;
-  memcpy(result.lastNtp,lastSync,sizeof result.lastNtp);
+  const time_t lastNtpSync = rtcWriteTime;
   portEXIT_CRITICAL(&dataLock);
+  formatSyncTime(lastNtpSync, result.lastNtp);
+  formatSyncTime(lastRtcSync, result.lastRtc);
   if(result.valid){
     struct tm local{};localtime_r(&now,&local);
     snprintf(result.time,sizeof result.time,"%02d:%02d:%02d",local.tm_hour,local.tm_min,local.tm_sec);

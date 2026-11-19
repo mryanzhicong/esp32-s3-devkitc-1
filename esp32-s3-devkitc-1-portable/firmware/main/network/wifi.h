@@ -8,6 +8,7 @@ inline constexpr char HOTSPOT_NAME[] = "ESP32-Portable";
 // NetworkServices retains link status/DNS; this module owns connection policy.
 bool begin();
 bool isLinked();
+bool setEnabled(bool enabled);
 uint8_t savedNetworks(char (*out)[33], uint8_t capacity);
 bool currentSsid(char *out, size_t size);
 bool forgetSaved(const char *ssid);

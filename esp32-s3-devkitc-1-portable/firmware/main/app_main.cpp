@@ -1,7 +1,7 @@
 #include "diagnostics/logging.h"
 #include "app/controller.h"
 #include "core/helpers.h"
-#include "devices/ds3231.h"
+#include "network/clock.h"
 #include "devices/sht41.h"
 #include "network/network.h"
 #include "audio/speaker.h"
@@ -30,7 +30,7 @@ extern "C" void app_main() {
   if (!startup.nvs) ESP_LOGE(LogTags::Boot, "NVS initialization failed: %s", esp_err_to_name(error));
   // Seed the system clock before the first UI frame; NTP remains authoritative
   // once the network is up.
-  startup.rtc = Ds3231::restoreSystemClock();
+  startup.rtc = ClockService::restoreFromRtc();
   const auto ui = AppController::begin();
   startup.display = ui.display;
   startup.input = ui.input;

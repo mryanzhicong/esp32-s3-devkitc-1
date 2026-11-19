@@ -15,6 +15,7 @@ constexpr Descriptor entries[] = {
     {Key::VoiceEnabled, "voice", "voice-on", 1, nullptr, &Values::voiceEnabled},
     {Key::GatewayProtocol, "gatewayProtocol", "gateway-proto", 1, &Values::gatewayProtocol, nullptr},
     {Key::ScreenBrightness, "screenBrightness", "screen-bright", 100, &Values::screenBrightness, nullptr},
+    {Key::WifiEnabled, "wifiEnabled", nullptr, 1, nullptr, &Values::wifiEnabled},
 };
 static_assert(sizeof(entries) / sizeof(entries[0]) == KEY_COUNT);
 static_assert([] {
@@ -31,6 +32,7 @@ Settings::Values Settings::load() {
   SettingsStore store;
   if (!store.begin("climate-ui", true)) return value;
   for (const auto &entry : entries) {
+    if (!entry.storageKey) continue;
     auto fallback = entry.get(value);
     switch (entry.key) {
       case Key::SoundEnabled: fallback = store.getBool("chime-on", fallback); break;
@@ -55,7 +57,8 @@ Settings::Values Settings::load() {
 
 bool Settings::save(Key key, uint8_t value) {
   const auto index = static_cast<unsigned>(key);
-  if (index >= sizeof(entries) / sizeof(entries[0]) || value > entries[index].maximum)
+  if (index >= sizeof(entries) / sizeof(entries[0]) || !entries[index].storageKey ||
+      value > entries[index].maximum)
     return false;
   SettingsStore store;
   return store.begin("climate-ui", false) &&

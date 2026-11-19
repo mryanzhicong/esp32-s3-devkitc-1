@@ -8,7 +8,6 @@
 #include <time.h>
 
 namespace {
-constexpr uint8_t kAddress = 0x68;
 constexpr uint8_t kTimeRegister = 0x00;
 constexpr uint8_t kStatusRegister = 0x0f;
 constexpr uint8_t kOscillatorStopped = 0x80;
@@ -102,7 +101,7 @@ bool readTime(time_t &utc) {
 bool Ds3231::begin() {
   if (device) return true;
   if (!I2cBus::begin(true)) return false;
-  if (i2c_master_probe(I2cBus::handle(true), kAddress, kTimeoutMs) != ESP_OK) {
+  if (i2c_master_probe(I2cBus::handle(true), ADDRESS, kTimeoutMs) != ESP_OK) {
     if (!probeReported) {
       ESP_LOGW(LogTags::Clock, "DS3231 not found at 0x68");
       probeReported = true;
@@ -111,7 +110,7 @@ bool Ds3231::begin() {
   }
   i2c_device_config_t cfg{};
   cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
-  cfg.device_address = kAddress;
+  cfg.device_address = ADDRESS;
   cfg.scl_speed_hz = 100000;
   if (i2c_master_bus_add_device(I2cBus::handle(true), &cfg, &device) != ESP_OK) {
     device = nullptr;
@@ -130,7 +129,7 @@ bool Ds3231::read(time_t &utc) {
   return readTime(utc);
 }
 
-bool Ds3231::restoreSystemClock() {
+bool Ds3231::restoreSystemClock(time_t &restored) {
   if (!begin()) return false;
   time_t value = 0;
   if (!readTime(value)) return false;
@@ -153,6 +152,7 @@ bool Ds3231::restoreSystemClock() {
   } else {
     ESP_LOGI(LogTags::Clock, "System clock restored from DS3231");
   }
+  restored = value;
   return true;
 }
 

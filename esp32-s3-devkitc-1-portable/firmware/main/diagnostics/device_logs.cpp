@@ -41,7 +41,7 @@ void DeviceLogs::update(const IndoorReading &indoor,
     append(DeviceKind::CLOCK,
            clock.valid ? "Clock running UTC+8" : "Clock not set");
   if (clock.ntpSynced && clock.ntpSyncCount != lastNtpSyncCount) {
-    snprintf(message, sizeof(message), "NTP reply at %s", clock.lastNtp);
+    snprintf(message, sizeof(message), "NTP reply at %s", clock.lastNtp + 11);
     append(DeviceKind::CLOCK, message);
   }
   if (!initialized || indoor.connected != lastSensorConnected)

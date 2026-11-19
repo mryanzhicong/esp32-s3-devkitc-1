@@ -13,6 +13,8 @@
 #include "esp_http_client.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "lwip/sockets.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -21,8 +23,12 @@ constexpr size_t kMaxFrames = VoiceFormat::MAX_RECORD_FRAMES;
 constexpr size_t kMinFrames = VoiceFormat::MIN_RECORD_FRAMES;
 constexpr size_t kWavHeaderBytes = Wav::HEADER_BYTES;
 constexpr size_t kReadBlock = 1024;
+constexpr int kConnectTimeoutMs = 10000;
 constexpr uint32_t kDoneHoldMs = VoiceFormat::DONE_HOLD_MS;
 TaskHandle_t worker = nullptr;
+StaticSemaphore_t socketLockStorage;
+SemaphoreHandle_t socketLock = nullptr;
+int activeSocket = -1;
 bool captureEnabled = false;
 bool cancelRequested = false;
 portMUX_TYPE stateLock = portMUX_INITIALIZER_UNLOCKED;
@@ -36,6 +42,10 @@ uint32_t turnStartedAt = 0;
 
 void setState(VoiceStage stage, const char *message, uint16_t httpStatus = 0) {
   portENTER_CRITICAL(&stateLock);
+  if (cancelRequested && conversation.status.workerActive) {
+    portEXIT_CRITICAL(&stateLock);
+    return;
+  }
   conversation.transition(stage, uptime_ms(), message, httpStatus);
   portEXIT_CRITICAL(&stateLock);
   if (stage == VoiceStage::Error) {
@@ -63,6 +73,7 @@ bool cancelled() {
 bool writeAll(esp_http_client_handle_t client, const uint8_t *data, size_t length) {
   size_t offset = 0;
   while (offset < length) {
+    if (cancelled()) return false;
     const int count = esp_http_client_write(
         client, reinterpret_cast<const char *>(data + offset),
         static_cast<int>(length - offset));
@@ -74,6 +85,7 @@ bool writeAll(esp_http_client_handle_t client, const uint8_t *data, size_t lengt
 bool readExact(esp_http_client_handle_t client, uint8_t *data, size_t length) {
   size_t offset = 0;
   while (offset < length) {
+    if (cancelled()) return false;
     const int count = esp_http_client_read(
         client, reinterpret_cast<char *>(data + offset),
         static_cast<int>(length - offset));
@@ -86,10 +98,6 @@ bool playResponse(esp_http_client_handle_t client) {
   uint8_t header[kWavHeaderBytes];
   uint32_t rate = 0, remaining = 0;
   if (!readExact(client, header, sizeof(header)) || !Wav::parse(header, rate, remaining)) {
-    if (cancelled()) {
-      setState(VoiceStage::Ready, "HOLD TO TALK");
-      return false;
-    }
     setState(VoiceStage::Error, "INVALID WAV");
     return false;
   }
@@ -98,39 +106,29 @@ bool playResponse(esp_http_client_handle_t client) {
            static_cast<unsigned long>(rate), static_cast<unsigned long>(remaining));
   alignas(int16_t) uint8_t block[kReadBlock];
   while (remaining) {
-    if (cancelled()) {
-      setState(VoiceStage::Ready, "HOLD TO TALK");
-      return false;
-    }
+    if (cancelled()) return false;
     const size_t wanted = remaining < sizeof(block) ? remaining : sizeof(block);
     if (!readExact(client, block, wanted) ||
         !AudioOutput::writeAiPcm(reinterpret_cast<const int16_t *>(block),
                                  wanted / sizeof(int16_t), rate)) {
-      if (cancelled()) {
-        setState(VoiceStage::Ready, "HOLD TO TALK");
-        return false;
-      }
       setState(VoiceStage::Error, "PLAYBACK FAILED");
       return false;
     }
     remaining -= wanted;
   }
-  if (cancelled()) {
-    setState(VoiceStage::Ready, "HOLD TO TALK");
-    return false;
-  }
+  if (cancelled()) return false;
   setState(VoiceStage::Done, "DONE");
   return true;
 }
 void sendTurn(size_t frames) {
+  if (cancelled()) return;
   if (!AudioOutput::beginAi()) {
     setState(VoiceStage::Error, "SPEAKER MUTED");
     return;
   }
   esp_http_client_config_t cfg{};
   cfg.url = gatewayUrl;
-  // STT, LLM and TTS can each use up to 60 seconds on the gateway.
-  cfg.timeout_ms = VoiceFormat::TURN_TIMEOUT_MS;
+  cfg.timeout_ms = kConnectTimeoutMs;
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
   cfg.buffer_size = 2048;
   esp_http_client_handle_t client = esp_http_client_init(&cfg);
@@ -147,12 +145,19 @@ void sendTurn(size_t frames) {
   const size_t pcmBytes = frames * sizeof(int16_t);
   uint8_t header[kWavHeaderBytes];
   Wav::header(header, static_cast<uint32_t>(pcmBytes));
-  const esp_err_t opened = esp_http_client_open(
+  const esp_err_t opened = cancelled() ? ESP_FAIL : esp_http_client_open(
       client, static_cast<int>(sizeof(header) + pcmBytes));
+  if (opened == ESP_OK) {
+    xSemaphoreTake(socketLock, portMAX_DELAY);
+    activeSocket = esp_http_client_get_socket(client);
+    xSemaphoreGive(socketLock);
+    // STT, LLM and TTS can each use up to 60 seconds on the gateway.
+    esp_http_client_set_timeout_ms(client, VoiceFormat::TURN_TIMEOUT_MS);
+  }
   if (opened != ESP_OK || !writeAll(client, header, sizeof(header)) ||
       !writeAll(client, reinterpret_cast<const uint8_t *>(conversation.recording.data()), pcmBytes)) {
     setState(VoiceStage::Error, "UPLOAD FAILED");
-  } else {
+  } else if (!cancelled()) {
     esp_http_client_fetch_headers(client);
     const int status = esp_http_client_get_status_code(client);
     if (status != 200) {
@@ -162,6 +167,10 @@ void sendTurn(size_t frames) {
       playResponse(client);
     }
   }
+  // The worker owns closing the socket. Cancellation may only shut it down.
+  xSemaphoreTake(socketLock, portMAX_DELAY);
+  activeSocket = -1;
+  xSemaphoreGive(socketLock);
   esp_http_client_close(client);
   esp_http_client_cleanup(client);
   AudioOutput::endAi();
@@ -179,6 +188,10 @@ void task(void *) {
 #endif
     portENTER_CRITICAL(&stateLock);
     conversation.status.workerActive = false;
+    if (cancelRequested) {
+      cancelRequested = false;
+      conversation.transition(VoiceStage::Ready, uptime_ms(), "HOLD TO TALK");
+    }
     portEXIT_CRITICAL(&stateLock);
   }
 }
@@ -186,6 +199,8 @@ void task(void *) {
 
 bool VoiceHttp::begin(const char *url, const char *token, const char *session) {
   if (worker) return true;
+  if (!socketLock) socketLock = xSemaphoreCreateMutexStatic(&socketLockStorage);
+  if (!socketLock) return false;
   gatewayUrl = url; deviceToken = token;
   snprintf(sessionId, sizeof(sessionId), "%s", session);
   conversation.recording.attach(static_cast<int16_t *>(heap_caps_malloc(
@@ -252,8 +267,20 @@ void VoiceHttp::finish() {
 void VoiceHttp::cancel() {
   if (!worker) return;
   portENTER_CRITICAL(&stateLock);
-  cancelRequested = true;
+  const auto stage = conversation.status.stage;
+  if (stage != VoiceStage::Recording && stage != VoiceStage::Uploading && stage != VoiceStage::Playing) {
+    portEXIT_CRITICAL(&stateLock);
+    return;
+  }
+  const bool inFlight = conversation.status.workerActive;
+  cancelRequested = inFlight;
+  conversation.transition(inFlight ? VoiceStage::Cancelling : VoiceStage::Ready,
+                          uptime_ms(), inFlight ? "STOPPING" : "HOLD TO TALK");
   portEXIT_CRITICAL(&stateLock);
+  if (!inFlight) return;
+  xSemaphoreTake(socketLock, portMAX_DELAY);
+  if (activeSocket >= 0) shutdown(activeSocket, SHUT_RDWR);
+  xSemaphoreGive(socketLock);
   AudioOutput::endAi();
 }
 void VoiceHttp::end() {

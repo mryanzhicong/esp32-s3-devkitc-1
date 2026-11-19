@@ -123,17 +123,17 @@ main{
 .dot.ok{background:var(--good)}
 .dot.warn{background:var(--warn)}
 .dot.muted{background:var(--muted)}
-.hero{display:grid;grid-template-columns:auto auto auto;grid-template-rows:auto auto auto;align-items:center;justify-content:space-between;column-gap:24px;row-gap:2px;padding:20px 16px}
+.hero{display:grid;grid-template-columns:minmax(0,1.1fr) repeat(2,minmax(0,1fr));grid-template-rows:auto auto auto;align-items:center;column-gap:8px;row-gap:2px;padding:20px 16px}
 .hero-main,.hero-meta,.hero-status,.hero-ai,.hero-wifi,.conn-line{display:contents}
-.clock{grid-column:1;grid-row:1;font-size:2.75rem;line-height:1.05;font-weight:600;letter-spacing:.01em;font-variant-numeric:tabular-nums}
+.clock{grid-column:1;grid-row:1;font-size:clamp(1.5rem,8.5vw,2.75rem);line-height:1.05;font-weight:600;letter-spacing:.01em;font-variant-numeric:tabular-nums}
 .hero-meta{display:contents;color:var(--muted);font-size:.85rem}
 .hero-meta #clockDate{grid-column:1;grid-row:2;white-space:nowrap}
 .hero-meta .ntp{grid-column:1;grid-row:3;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .hero-ai .ai-big{grid-column:2;grid-row:1;justify-self:center;width:52px;height:52px;color:var(--primary)}
-.hero-ai-label{grid-column:2;grid-row:2;text-align:center;font-size:.85rem;color:var(--muted);white-space:nowrap}
-.hero-ai-state{grid-column:2;grid-row:3;text-align:center;font-size:.78rem;color:var(--muted);white-space:nowrap}
+.hero-ai-protocol{grid-column:2;grid-row:2;text-align:center;font-size:.85rem;color:var(--muted);white-space:nowrap}
+.hero-ai-state{grid-column:2;grid-row:3;text-align:center;font-size:.78rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wifi-badge{grid-column:3;grid-row:1;justify-self:center;position:relative;display:inline-flex;width:52px;height:52px;color:var(--muted)}
-#connName{grid-column:3;grid-row:2;text-align:center;font-size:.85rem;color:var(--muted);white-space:nowrap}
+#connName{grid-column:3;grid-row:2;text-align:center;font-size:.85rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #connSignalText{grid-column:3;grid-row:3;text-align:center;font-size:.78rem;color:var(--muted);white-space:nowrap}
 .wifi-badge .wifi-big{width:52px;height:52px}
 .wifi-badge .wifi-arc{opacity:.22;transition:opacity .2s}
@@ -153,9 +153,6 @@ main{
 .wifi-badge.off .wifi-arc{opacity:1}
 .wifi-slash{position:absolute;left:50%;top:50%;width:58px;height:2px;border-radius:2px;background:var(--warn);transform:translate(-50%,-50%) rotate(45deg);pointer-events:none}
 .conn-line{display:contents}
-@media (max-width:380px){
-  .hero-wifi{flex-basis:100%;max-width:100%;margin-left:0}
-}
 .scales{margin:0 0 10px;padding:0 0 2px;border-bottom:1px solid var(--line)}
 .scale{padding:10px 0 6px}
 .scale + .scale{border-top:1px solid var(--line)}
@@ -176,6 +173,8 @@ main{
 .row .label{flex:1}
 .row .muted{text-align:right;overflow-wrap:anywhere}
 .row.no-line{border-top:0}
+.clock-detail{display:grid;grid-template-columns:6em minmax(0,1fr);gap:4px 8px;margin:0;padding:0 0 12px 20px;color:var(--muted);font-size:.82rem}
+.clock-detail dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .range-row{
   display:grid;
   grid-template-columns:4.6em minmax(0,1fr) 3.2em 1.2em;
@@ -210,19 +209,6 @@ main{
 .switch-row{display:flex;align-items:center;gap:12px;min-height:52px}
 .switch-row .label{flex:1}
 .switch-row + .switch-row,.range-row + .switch-row,.switch-row + .range-row{border-top:1px solid var(--line)}
-@media (max-width:420px){
-  .hero{grid-template-columns:1fr 1fr;column-gap:16px}
-  .clock,.hero-meta #clockDate,.hero-meta .ntp{grid-column:1/-1}
-  .clock{grid-row:1}
-  .hero-meta #clockDate{grid-row:2}
-  .hero-meta .ntp{grid-row:3}
-  .hero-ai .ai-big{grid-column:1;grid-row:4}
-  .hero-ai-label{grid-column:1;grid-row:5}
-  .hero-ai-state{grid-column:1;grid-row:6}
-  .wifi-badge{grid-column:2;grid-row:4}
-  #connName{grid-column:2;grid-row:5}
-  #connSignalText{grid-column:2;grid-row:6}
-}
 .quick-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:0;padding:10px 8px;border:1px solid var(--line);border-radius:14px;background:var(--field)}
 .quick{display:flex;flex-direction:column;align-items:center;gap:8px;min-height:92px;padding:6px 2px;border:0;border-radius:12px;background:transparent;color:var(--muted);text-decoration:none;font-size:.78rem;cursor:pointer}
 .quick .q-icon{display:flex;align-items:center;justify-content:center;width:56px;height:56px;border:1px solid var(--line);border-radius:50%;background:var(--field);color:var(--muted);transition:background .18s,color .18s,border-color .18s,box-shadow .18s}
@@ -447,11 +433,15 @@ input[type=range]:disabled{opacity:.45;cursor:not-allowed}
 .metric-duo .metric{padding:0;border:0}
 .metric-flash{padding-bottom:0}
 .metric .bar{flex:none;width:100%;height:8px}
-.flash-parts{overflow-x:auto;padding:10px 0 0}
-.part-row{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,.8fr);gap:6px;align-items:center;width:100%;min-width:35em;font-size:.7rem;font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap;text-align:left}
-.part-row span:nth-child(n+3){text-align:right}
-.part-head{color:var(--muted);padding-bottom:4px;border-bottom:1px solid var(--line)}
-.part-row + .part-row{padding-top:4px}
+.flash-parts{list-style:none;margin:0;padding:4px 0 0}
+.part-row{padding:8px 0;font-variant-numeric:tabular-nums}
+.part-row + .part-row{border-top:1px solid var(--line)}
+.part-name{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.82rem;overflow-wrap:anywhere}
+.part-type{color:var(--muted);text-align:right}
+.part-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:4px;font-size:.7rem;color:var(--muted)}
+.part-stats > span:nth-child(2){text-align:center}
+.part-stats > span:last-child{text-align:right}
+.part-size{white-space:nowrap;color:var(--text)}
 .bar{height:8px;border-radius:4px;background:var(--track);overflow:hidden;flex:1;min-width:60px}
 .bar span{display:block;height:100%;width:0;background:var(--primary);transition:width .3s}
 .bar span.high{background:var(--warn)}
@@ -634,7 +624,7 @@ details[open] summary .icon{transform:rotate(90deg)}
         <div class="hero-status">
           <div class="hero-ai">
             <svg class="icon ai-big" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"></use></svg>
-            <div class="hero-ai-label">AI 语音</div>
+            <div class="hero-ai-protocol" id="voiceProtocol">—</div>
             <div class="hero-ai-state" id="voiceState">—</div>
           </div>
           <div class="hero-wifi">
@@ -676,10 +666,10 @@ details[open] summary .icon{transform:rotate(90deg)}
       <section class="card">
         <h2>快捷控制</h2>
         <div class="quick-grid">
-          <a class="quick" id="v-wifi" href="#network" aria-label="Wi-Fi 设置">
+          <button class="quick" type="button" id="v-wifi" data-key="wifiEnabled" aria-pressed="false" aria-label="路由器 Wi-Fi">
             <span class="q-icon"><svg class="icon" aria-hidden="true"><use href="#i-network"></use></svg></span>
             <span class="q-label">Wi-Fi</span>
-          </a>
+          </button>
           <button class="quick" type="button" id="v-ai" data-key="voice" aria-pressed="false" aria-label="AI 语音">
             <span class="q-icon"><svg class="icon" aria-hidden="true"><use href="#i-mic"></use></svg></span>
             <span class="q-label">AI</span>
@@ -839,15 +829,23 @@ details[open] summary .icon{transform:rotate(90deg)}
           </div>
           <div class="metric metric-flash">
             <div class="metric-head"><span class="metric-label">Flash</span><span class="metric-value" id="flashValue">—</span></div>
-            <div class="flash-parts" id="flashParts"></div>
+            <ul class="flash-parts" id="flashParts" aria-label="Flash 分区"></ul>
           </div>
         </div>
       </section>
       <section class="card">
         <h2>时钟与运行</h2>
         <div class="row"><span class="dot muted" id="rtcDot"></span><span class="label">RTC</span><span class="muted" id="rtcText">—</span></div>
+        <dl class="clock-detail">
+          <dt>I²C 地址</dt><dd id="rtcAddress">—</dd>
+          <dt>最近同步</dt><dd id="rtcLastSync">—</dd>
+        </dl>
         <div class="row"><span class="dot muted" id="deviceNtpDot"></span><span class="label">NTP</span><span class="muted" id="deviceNtpText">—</span></div>
-        <div class="row no-line"><span class="label">运行时长</span><span id="uptime">—</span></div>
+        <dl class="clock-detail">
+          <dt>NTP 源</dt><dd id="ntpSource">—</dd>
+          <dt>最近同步</dt><dd id="ntpLastSync">—</dd>
+        </dl>
+        <div class="row"><span class="label">运行时长</span><span id="uptime">—</span></div>
       </section>
       <section class="card">
         <details>
@@ -967,12 +965,10 @@ details[open] summary .icon{transform:rotate(90deg)}
     var total = num(seconds);
     if (total === null || total < 0) return '—';
     total = Math.floor(total);
-    var days = Math.floor(total / 86400);
-    var hours = Math.floor((total % 86400) / 3600);
+    var hours = Math.floor(total / 3600);
     var minutes = Math.floor((total % 3600) / 60);
-    if (days) return days + ' 天 ' + hours + ' 小时';
-    if (hours) return hours + ' 小时 ' + minutes + ' 分';
-    if (minutes) return minutes + ' 分';
+    if (hours) return hours + ' 小时 ' + minutes + ' 分钟';
+    if (minutes) return minutes + ' 分钟';
     return total + ' 秒';
   }
   function signalBars(rssi) {
@@ -989,6 +985,7 @@ details[open] summary .icon{transform:rotate(90deg)}
 
   function wifiLabel(message) {
     var text = message || '';
+    if (/^WI-FI OFF$/i.test(message || '')) return '路由器 Wi-Fi 已关闭';
     var upper = text.toUpperCase();
     if (/^CONNECTED \/ PASSWORD SAVED/.test(upper)) return '已连接，密码已保存';
     if (/^CONNECTED:/.test(upper)) return '已连接 ' + text.slice(10).trim();
@@ -1021,6 +1018,7 @@ details[open] summary .icon{transform:rotate(90deg)}
     var text = (message || '').trim();
     var upper = text.toUpperCase();
     if (/^HOLD TO TALK/.test(upper)) return '待机';
+    if (upper === 'CONFIGURE GATEWAY') return '待配置网关';
     if (/^RECORDING/.test(upper)) return '录音中';
     if (/^THINKING/.test(upper)) return '识别中';
     if (/^PLAYING/.test(upper)) return '播放中';
@@ -1156,12 +1154,13 @@ details[open] summary .icon{transform:rotate(90deg)}
     $$('[data-write]').forEach(function (node) {
       node.disabled = state.offline;
     });
+    var wifiOff = state.settings.wifiEnabled === 0;
     var scan = el('scanBtn');
-    if (scan) scan.disabled = state.offline || state.scanning || state.connecting;
+    if (scan) scan.disabled = state.offline || wifiOff || state.scanning || state.connecting;
     var apSave = el('apSave');
     if (apSave) apSave.disabled = state.offline || state.hotspotSaving;
     $$('[data-connect]').forEach(function (node) {
-      node.disabled = state.offline || state.connecting || state.scanning;
+      node.disabled = state.offline || wifiOff || state.connecting || state.scanning;
     });
   }
 
@@ -1243,7 +1242,7 @@ details[open] summary .icon{transform:rotate(90deg)}
     });
   }
 
-  function setScale(id, value, min, max, unit) {
+  function setScale(id, value, min, max, unit, displayValue) {
     var amount = num(value);
     var label = el(id);
     var bar = el(id + 'Bar');
@@ -1254,7 +1253,7 @@ details[open] summary .icon{transform:rotate(90deg)}
       mark.hidden = true;
       return;
     }
-    label.textContent = amount.toFixed(unit === '°C' ? 1 : 0) + ' ' + unit;
+    label.textContent = (displayValue || amount.toFixed(1)) + ' ' + unit;
     var fraction = (amount - min) / (max - min);
     fraction = Math.max(0, Math.min(1, fraction));
     var percent = (fraction * 100).toFixed(1) + '%';
@@ -1271,32 +1270,33 @@ details[open] summary .icon{transform:rotate(90deg)}
     var ntp = Boolean(data.ntp);
     el('ntpDot').className = 'dot ' + (ntp ? 'ok' : 'warn');
     el('ntpText').textContent = ntp ? 'NTP 已同步' : 'NTP 未同步';
-    var connected = Boolean(data.ssid);
+    var wifiEnabled = state.settings.wifiEnabled !== 0;
+    var connected = wifiEnabled && Boolean(data.ssid);
     var rssi = num(data.rssi);
     var bars = homeBars(connected, rssi, data.signalBars);
     el('connBadge').className = 'wifi-badge ' + (connected ? 'ok' : 'off');
     el('connBadge').dataset.bars = String(connected ? bars : 0);
     el('connSlash').hidden = connected;
-    el('connName').textContent = connected ? data.ssid : '未连接';
+    el('connName').textContent = connected ? data.ssid : wifiEnabled ? '未连接' : '已关闭';
+    el('connName').title = connected ? data.ssid : '';
     var signalText = connected && bars > 0 && rssi !== null ? Math.round(rssi) + ' dBm' : '';
     el('connSignalText').textContent = signalText;
     el('connSignalText').hidden = !signalText;
     setScale('temp', data.temperatureC, -10, 40, '°C');
-    setScale('humidity', data.humidityPercent, 0, 100, '%');
+    setScale('humidity', data.humidityPercent, 0, 100, '%', data.humidityText);
     var gatewayValue = state.settings.gatewayProtocol;
     if (gatewayValue === undefined && data.settings) gatewayValue = data.settings.gatewayProtocol;
     var gateway = Number(gatewayValue) === 0 ? 'HTTP' : 'WebSocket';
-    el('voiceState').textContent = gateway + ' · ' + voiceLabel(data.voiceStatus);
+    el('voiceProtocol').textContent = gateway;
+    var voiceState = el('voiceState');
+    voiceState.textContent = voiceLabel(data.voiceStatus);
+    voiceState.title = voiceState.textContent;
     setRange('homeVolume', state.settings.volume, state.limits.volume || 100);
     setRange('screenBrightness', state.settings.screenBrightness, state.limits.screenBrightness || 100);
     setQuick('v-ai', state.settings.voice);
     setQuick('v-sound', !state.settings.sound);
     setQuick('v-light', state.settings.light);
-    var wifiTile = el('v-wifi');
-    if (wifiTile) {
-      wifiTile.classList.toggle('on', connected);
-      wifiTile.setAttribute('aria-label', connected ? 'Wi-Fi 已连接，打开网络设置' : 'Wi-Fi 未连接，打开网络设置');
-    }
+    setQuick('v-wifi', wifiEnabled);
     updateDisabled();
   }
 
@@ -1314,30 +1314,35 @@ details[open] summary .icon{transform:rotate(90deg)}
 
   function renderPartitions(partitions) {
     var host = el('flashParts');
-    if (!host) return;
-    host.replaceChildren();
-    var head = document.createElement('div');
-    head.className = 'part-row part-head';
-    ['Partition', 'Type', 'Size', 'Used', 'Avail', 'Use%'].forEach(function (name) {
-      var cell = document.createElement('span');
-      cell.textContent = name;
-      head.appendChild(cell);
-    });
-    host.appendChild(head);
-    (Array.isArray(partitions) ? partitions : []).forEach(function (part) {
-      var total = num(part.total) || 0;
+    var rows = (Array.isArray(partitions) ? partitions : []).map(function (part) {
+      var total = Math.max(0, num(part.total) || 0);
       var used = Math.max(0, num(part.used) || 0);
-      var avail = Math.max(0, total - used);
-      var percent = total > 0 ? Math.round(used * 100 / total) : 0;
-      var row = document.createElement('div');
+      var row = document.createElement('li');
       row.className = 'part-row';
-      [part.label || '—', part.type || '—', mib(total), mib(used), mib(avail), percent + '%'].forEach(function (value) {
-        var cell = document.createElement('span');
-        cell.textContent = value;
-        row.appendChild(cell);
+
+      var heading = document.createElement('div');
+      heading.className = 'part-name';
+      var name = document.createElement('strong');
+      name.textContent = part.label || '—';
+      var type = document.createElement('span');
+      type.className = 'part-type';
+      type.textContent = part.type || '—';
+      heading.append(name, type);
+
+      var stats = document.createElement('div');
+      stats.className = 'part-stats';
+      [['总计', total], ['已用', used], ['剩余', Math.max(0, total - used)]].forEach(function (metric) {
+        var item = document.createElement('span');
+        var size = document.createElement('span');
+        size.className = 'part-size';
+        size.textContent = mib(metric[1]);
+        item.append(metric[0] + ' ', size);
+        stats.appendChild(item);
       });
-      host.appendChild(row);
+      row.append(heading, stats);
+      return row;
     });
+    host.replaceChildren(...rows);
   }
 
   function renderDevice() {
@@ -1350,6 +1355,10 @@ details[open] summary .icon{transform:rotate(90deg)}
     renderPartitions(data.partitions);
     setDot('rtc', data.rtc, '就绪', '未就绪');
     setDot('deviceNtp', data.ntp, '已同步', '未同步');
+    el('rtcAddress').textContent = Number.isInteger(data.rtcAddress) ? '0x' + data.rtcAddress.toString(16).toUpperCase() : '—';
+    el('rtcLastSync').textContent = data.rtcLastSync || '尚未同步';
+    el('ntpSource').textContent = data.ntpSource || '—';
+    el('ntpLastSync').textContent = data.ntpLastSync || '尚未同步';
     el('uptime').textContent = formatUptime(data.uptime);
     el('resultValue').textContent = data.result || '—';
     var logs = data.latestLogs || {};
@@ -1395,7 +1404,7 @@ details[open] summary .icon{transform:rotate(90deg)}
   }
 
   function renderNetworkStatus() {
-    var message = state.message || '';
+    var message = state.settings.wifiEnabled === 0 ? 'WI-FI OFF' : state.message || '';
     var connected = /^(CONNECTED|已连接)/i.test(message);
     var status = el('wifiStatus');
     if (status) status.hidden = connected;
@@ -1939,7 +1948,7 @@ details[open] summary .icon{transform:rotate(90deg)}
         saveSetting(pair[1], value, el(pair[0]));
       });
     });
-    [['v-ai', 'voice', false], ['v-sound', 'sound', true], ['v-light', 'light', false]].forEach(function (pair) {
+    [['v-wifi', 'wifiEnabled', false], ['v-ai', 'voice', false], ['v-sound', 'sound', true], ['v-light', 'light', false]].forEach(function (pair) {
       var button = el(pair[0]);
       button.addEventListener('click', function () {
         var next = button.getAttribute('aria-pressed') !== 'true';
@@ -2009,7 +2018,12 @@ details[open] summary .icon{transform:rotate(90deg)}
         ntp: true,
         voiceStatus: 'HOLD TO TALK',
         temperatureC: 23.4,
-        humidityPercent: 41,
+        humidityPercent: 41.25,
+        humidityText: '41.2',
+        rtcAddress: 0x68,
+        rtcLastSync: '2026-11-19 08:15:30',
+        ntpSource: 'ntp.aliyun.com',
+        ntpLastSync: '2026-11-19 08:15:30',
         cpu0: 12,
         cpu1: 9,
         ramTotal: 524288,
@@ -2040,6 +2054,7 @@ details[open] summary .icon{transform:rotate(90deg)}
           rotate: 0,
           voice: 1,
           gatewayProtocol: 1,
+          wifiEnabled: 1,
           screenBrightness: 100
         },
         settingLimits: {
@@ -2052,6 +2067,7 @@ details[open] summary .icon{transform:rotate(90deg)}
           rotate: 1,
           voice: 1,
           gatewayProtocol: 1,
+          wifiEnabled: 1,
           screenBrightness: 100
         }
       }
@@ -2065,6 +2081,7 @@ details[open] summary .icon{transform:rotate(90deg)}
     if (params.get('gateway') === 'ws') mock.control.settings.gatewayProtocol = 1;
     if (params.get('sound') === 'off') mock.control.settings.sound = 0;
     if (params.get('wifi') === 'off') {
+      mock.control.settings.wifiEnabled = 0;
       mock.control.ssid = '';
       mock.control.ip = '';
       mock.control.rssi = 0;
@@ -2141,6 +2158,10 @@ details[open] summary .icon{transform:rotate(90deg)}
         mock.completions[nextId] = { id: Number(nextId), ok: false, error: '写入设备设置失败' };
       } else {
         mock.control.settings[body.key] = body.value;
+        if (body.key === 'wifiEnabled') {
+          mock.control.ssid = body.value ? 'HomeNet' : '';
+          mock.session.connected = mock.control.ssid;
+        }
         mock.completions[nextId] = { id: Number(nextId), ok: true };
       }
       return { id: Number(nextId) };

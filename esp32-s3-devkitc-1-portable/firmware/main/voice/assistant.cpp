@@ -190,10 +190,9 @@ void VoiceAssistant::finish() {
 }
 bool VoiceAssistant::cancel() {
   if (!busy()) return false;
-  const VoiceStatus value = status();
-  if (value.stage != VoiceStage::Playing) return false;
   if (mode == Mode::WebSocket) VoiceWs::cancel();
   else if (mode == Mode::Http) VoiceHttp::cancel();
+  Microphone::stopCapture();
   return true;
 }
 void VoiceAssistant::update(uint32_t now) {

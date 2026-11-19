@@ -5,6 +5,7 @@
 // DS3231 on the dedicated I2C1 bus (7-bit address 0x68).
 // The chip stores local wall-clock time (CST-8); the public API uses time_t.
 namespace Ds3231 {
+inline constexpr uint8_t ADDRESS = 0x68;
 constexpr uint8_t toBcd(uint8_t value) {
   return static_cast<uint8_t>(((value / 10) << 4) | (value % 10));
 }
@@ -38,6 +39,6 @@ bool present();
 bool stopped();
 bool timeValid();
 bool read(time_t &utc);
-bool restoreSystemClock();
+bool restoreSystemClock(time_t &restored);
 bool write(time_t utc);
 }

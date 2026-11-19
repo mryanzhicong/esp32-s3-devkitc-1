@@ -18,8 +18,9 @@ struct ClockReading {
   char date[11] = "";
   bool ntpSynced = false;
   uint32_t ntpSyncCount = 0;
-  char lastNtp[9] = "--:--:--";
+  char lastNtp[20] = "";
   bool rtcReady = false;
+  char lastRtc[20] = "";
 };
 namespace NetworkServices {
 bool begin();

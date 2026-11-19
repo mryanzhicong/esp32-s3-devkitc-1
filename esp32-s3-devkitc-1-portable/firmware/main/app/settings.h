@@ -19,12 +19,13 @@ struct Values {
   bool voiceEnabled = true;
   uint8_t gatewayProtocol = 1;  // 0: HTTPS, 1: WSS
   uint8_t screenBrightness = 100;
+  bool wifiEnabled = true;
 };
 
 enum class Key : uint8_t {
   Volume, ScreenTimeout, LightColor, LightBrightness,
   SoundEnabled, LightEnabled, ScreenRotated, VoiceEnabled, GatewayProtocol,
-  ScreenBrightness, Count
+  ScreenBrightness, WifiEnabled, Count
 };
 
 struct Descriptor {

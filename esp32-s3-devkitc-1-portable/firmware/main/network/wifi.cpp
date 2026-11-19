@@ -37,6 +37,7 @@ portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 bool startedEvent = false, ipEvent = false, disconnectEvent = false, scanEvent = false;
 uint8_t disconnectReason = 0;
 bool scanning = false;
+bool stationEnabled = true;
 // Updated by the main loop after consuming Wi-Fi events and during network switches.
 bool linked = false;
 Credential attempt{};
@@ -60,6 +61,7 @@ bool persist(const Database &value) {
 }
 void say(const char *message) { Provisioning::setMessage(message); }
 void scan() {
+  if (!stationEnabled) { say("WI-FI OFF"); return; }
   if (!NetworkServices::available()) { say("WI-FI UNAVAILABLE - RESTART"); return; }
   if (attempting || scanning) { say("BUSY - PLEASE WAIT"); return; }
   wifi_scan_config_t config{};
@@ -77,6 +79,7 @@ bool configure(const Credential &credential) {
   return esp_wifi_set_config(WIFI_IF_STA, &config) == ESP_OK;
 }
 void tryNetwork(const Credential &credential) {
+  if (!stationEnabled) { say("WI-FI OFF"); return; }
   if (!NetworkServices::available()) { say("WI-FI UNAVAILABLE - RESTART"); return; }
   if (attempting) { say("CONNECTING - PLEASE WAIT"); return; }
   if (scanning) { esp_wifi_scan_stop(); scanning = false; }
@@ -246,6 +249,10 @@ void WifiManager::update(uint32_t now) {
     startSetup();
   }
   Provisioning::takeRequests(request, connectRequest, scanRequest);
+  if (!stationEnabled) {
+    if (scanned) esp_wifi_clear_ap_list();
+    return;
+  }
   if (disconnected) {
     linked = false;
     if (!attempting) say("DISCONNECTED - CHECK PASSWORD");
@@ -314,6 +321,25 @@ void WifiManager::update(uint32_t now) {
   }
 }
 bool WifiManager::isLinked() { return linked; }
+bool WifiManager::setEnabled(bool enabled) {
+  if (stationEnabled == enabled) return true;
+  if (!NetworkServices::available()) return false;
+  if (!enabled) {
+    const auto error = esp_wifi_disconnect();
+    if (error != ESP_OK && error != ESP_ERR_WIFI_NOT_CONNECT) return false;
+    if (scanning) esp_wifi_scan_stop();
+    scanning = linked = attempting = switching = false;
+    attempt = {};
+    previousConfig = {};
+    Provisioning::setNetworks(networks, 0);
+  } else {
+    automaticIndex = 0;
+    lastAutomaticAt = uptime_ms() - AppSettings::WIFI_RETRY_MS;
+  }
+  stationEnabled = enabled;
+  say(!enabled ? "WI-FI OFF" : database.count ? "WAITING FOR WI-FI" : "NO SAVED NETWORK - PHONE SETUP");
+  return true;
+}
 const char *WifiManager::hotspotPassword() {
   return Provisioning::active() ? apPassword : "";
 }

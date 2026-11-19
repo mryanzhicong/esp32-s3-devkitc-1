@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include <algorithm>
+#include <iterator>
 
 namespace {
 const char *partitionTypeName(esp_partition_type_t type) {
@@ -58,13 +59,15 @@ ResourceSnapshot ResourceMonitor::snapshot() {
   result.flashBytes = flashBytes;
   result.uptimeSeconds = now / 1000000;
 
-  // Partition usage changes slowly; sample once and keep it in the snapshot.
+  // Cache the initial partition sample and include it in every snapshot.
   static bool partitionsReady = false;
+  static uint8_t partitionCount = 0;
+  static PartitionUsage partitions[4] = {};
   if (!partitionsReady) {
     partitionsReady = true;
-    const auto add = [&result](const char *label, uint32_t used, const esp_partition_t *partition) {
-      if (!partition || result.partitionCount >= 4) return;
-      auto &entry = result.partitions[result.partitionCount++];
+    const auto add = [](const char *label, uint32_t used, const esp_partition_t *partition) {
+      if (!partition || partitionCount >= std::size(partitions)) return;
+      auto &entry = partitions[partitionCount++];
       snprintf(entry.label, sizeof(entry.label), "%s", label);
       snprintf(entry.type, sizeof(entry.type), "%s/%s",
                partitionTypeName(partition->type), partitionSubtypeName(partition->subtype));
@@ -91,5 +94,7 @@ ResourceSnapshot ResourceMonitor::snapshot() {
         ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, "storage");
     if (storagePartition) add("storage", 0, storagePartition);
   }
+  result.partitionCount = partitionCount;
+  std::copy_n(partitions, partitionCount, result.partitions);
   return result;
 }

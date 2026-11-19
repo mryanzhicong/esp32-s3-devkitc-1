@@ -142,9 +142,10 @@ void VoicePage::draw(GFXcanvas16 &canvas, uint32_t now, const VoiceStatus &voice
   canvas.drawFastHLine(14, 207, 212, rgb(35, 79, 91));
   canvas.setTextColor(rgb(230, 244, 246));
   canvas.setCursor(14, 219);
-  const char *hint = voice.stage == VoiceStage::Disabled ? "AI VOICE OFF"
-                   : playing ? "SW2: STOP"
+  const char *hint = voice.stage == VoiceStage::Disabled ? "HOLD SW1: HOME"
                    : voice.stage == VoiceStage::Cancelling ? "PLEASE WAIT"
-                   : "HOLD: TALK  RELEASE: SEND";
+                   : recording ? "RELEASE SW2: SEND"
+                   : playing || voice.stage == VoiceStage::Uploading ? "TAP SW2: STOP"
+                   : "HOLD SW2: TALK  SW1: HOME";
   canvas.print(hint);
 }

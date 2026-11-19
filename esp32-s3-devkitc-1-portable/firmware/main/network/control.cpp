@@ -1,13 +1,16 @@
 #include "network/control.h"
 #include "audio/microphone.h"
 #include "audio/speaker.h"
+#include "core/config.h"
 #include "core/helpers.h"
+#include "devices/ds3231.h"
 #include "devices/rgb_light.h"
 #include "devices/sht41.h"
 #include "diagnostics/device_logs.h"
 #include "diagnostics/resources.h"
 #include "display/screen.h"
 #include "network/network.h"
+#include "network/wifi.h"
 #include "voice/assistant.h"
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
@@ -46,6 +49,11 @@ bool snapshotReady = false;
 const char *apply(Settings::Values &settings, const Request &request) {
   const auto &option = *request.option;
   const auto value = request.value;
+  if (option.key == Key::WifiEnabled) {
+    if (!WifiManager::setEnabled(value != 0)) return "Wi-Fi 切换失败";
+    option.set(settings, value);
+    return nullptr;
+  }
   const bool voice = option.key == Key::VoiceEnabled;
   const bool rotate = option.key == Key::ScreenRotated;
   const bool brightness = option.key == Key::ScreenBrightness;
@@ -163,11 +171,18 @@ esp_err_t Control::state(httpd_req_t *req) {
     cJSON_AddNumberToObject(root, "rssi", wifi.rssi);
     cJSON_AddNumberToObject(root, "signalBars", wifi.signalBars);
     cJSON_AddBoolToObject(root, "rtc", clock.rtcReady);
+    cJSON_AddNumberToObject(root, "rtcAddress", Ds3231::ADDRESS);
+    cJSON_AddStringToObject(root, "rtcLastSync", clock.lastRtc);
     cJSON_AddBoolToObject(root, "ntp", clock.ntpSynced);
+    cJSON_AddStringToObject(root, "ntpSource", AppSettings::NTP_SERVER);
+    cJSON_AddStringToObject(root, "ntpLastSync", clock.lastNtp);
     cJSON_AddStringToObject(root, "voiceStatus", voice.message);
     if (indoor.valid) {
       cJSON_AddNumberToObject(root, "temperatureC", indoor.temperature);
       cJSON_AddNumberToObject(root, "humidityPercent", indoor.humidity);
+      char humidity[12];
+      snprintf(humidity, sizeof humidity, "%.1f", indoor.humidity);
+      cJSON_AddStringToObject(root, "humidityText", humidity);
     }
     if (resources.cpuValid) {
       cJSON_AddNumberToObject(root, "cpu0", resources.cpuPercent[0]);

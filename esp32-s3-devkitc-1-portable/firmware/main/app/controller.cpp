@@ -29,8 +29,6 @@ Button screenButton, aiButton;
 bool inputReady = false;
 bool redraw = true;
 bool aiPage = false;
-uint32_t idleAt = 0;
-bool idle = false;
 bool startedRecording = false;
 
 void setScreenAwake(bool awake, uint32_t now) {
@@ -44,25 +42,28 @@ void setScreenAwake(bool awake, uint32_t now) {
 
 void input(uint32_t now) {
   if (!inputReady) return;
-  if (screenButton.update(gpio_get_level(screenPin) == 0, now) == Button::Event::Pressed)
+  const auto screenEvent = screenButton.update(gpio_get_level(screenPin) == 0, now);
+  if (screenEvent == Button::Event::ClickReleased) {
     setScreenAwake(power.sleeping, now);
+  } else if (screenEvent == Button::Event::Held) {
+    aiPage = false;
+    setScreenAwake(true, now);
+  }
 
   switch (aiButton.update(gpio_get_level(aiPin) == 0, now)) {
     case Button::Event::Pressed:
       startedRecording = false;
       break;
     case Button::Event::Held:
-      aiPage = true;
-      idle = false;
-      setScreenAwake(true, now);
-      if (!VoiceAssistant::busy()) {
+      if (aiPage && !VoiceAssistant::busy()) {
+        setScreenAwake(true, now);
         VoiceAssistant::start(NetworkServices::connected());
         startedRecording = VoiceAssistant::status().stage == VoiceStage::Recording;
       }
       break;
     case Button::Event::ClickReleased:
-      if (VoiceAssistant::status().stage == VoiceStage::Playing)
-        VoiceAssistant::cancel();
+      if (!VoiceAssistant::cancel()) aiPage = true;
+      setScreenAwake(true, now);
       break;
     case Button::Event::HoldReleased:
       if (startedRecording) VoiceAssistant::finish();
@@ -249,15 +250,9 @@ void AppController::update() {
     if (power.sleeping) setScreenAwake(true, now);
   }
   const auto voice = VoiceAssistant::status();
-  if (aiPage) {
-    if (aiButton.active() || VoiceAssistant::busy()) idle = false;
-    else if (!idle) { idle = true; idleAt = now; }
-    else if (now - idleAt >= 5000) {
-      aiPage = false;
-      power.touch(now);
-    }
-  }
-  if (!aiPage && !screenButton.active() && !aiButton.active() &&
+  const bool talking = VoiceAssistant::busy();
+  if (talking) power.touch(now);
+  if (!talking && !screenButton.active() && !aiButton.active() &&
       power.shouldSleep(now, settings.screenTimeout))
     setScreenAwake(false, now);
 

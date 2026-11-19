@@ -65,7 +65,7 @@ void state(VoiceStage stage, const char *message) {
     snprintf(failure, sizeof(failure), "%.31s", message);
 #endif
   portENTER_CRITICAL(&lock);
-  if (cancelRequested && stage == VoiceStage::Done) {
+  if (cancelRequested && (stage == VoiceStage::Playing || stage == VoiceStage::Done)) {
     portEXIT_CRITICAL(&lock);
     return;
   }
@@ -280,7 +280,7 @@ void stopAcknowledgements() {
 }
 bool waitFor(EventBits_t bits, uint32_t timeout) {
   const uint32_t started = uptime_ms();
-  while (!failed()) {
+  while (!failed() && !cancelled()) {
     if ((xEventGroupGetBits(events) & bits) == bits) return true;
     if (uptime_ms() - started >= timeout) { fail("WS CONNECT TIMEOUT"); return false; }
     vTaskDelay(pdMS_TO_TICKS(10));
@@ -298,13 +298,14 @@ bool cancelTurn() {
   return (bits & (kConnected | kReady | kCancelled)) == (kConnected | kReady | kCancelled);
 }
 void turn() {
+  if (cancelled()) return;
   if (!AudioOutput::beginAi()) { fail("SPEAKER MUTED"); return; }
   if (!waitFor(kConnected | kReady, 15000)) return;
   xEventGroupClearBits(events, kRecordingReady);
   if (!sendText("{\"type\":\"start\",\"sample_rate\":16000,\"channels\":1}")) return;
   if (!waitFor(kRecordingReady, 20000)) return;
   size_t sent = 0;
-  while (!failed()) {
+  while (!failed() && !cancelled()) {
     portENTER_CRITICAL(&lock);
     const size_t recorded = conversation.recording.frames(); const bool finished = inputFinished;
     portEXIT_CRITICAL(&lock);
@@ -318,7 +319,7 @@ void turn() {
     } else if (finished) break;
     else vTaskDelay(pdMS_TO_TICKS(10));
   }
-  if (failed() || !sendText("{\"type\":\"finish\"}")) return;
+  if (failed() || cancelled() || !sendText("{\"type\":\"finish\"}")) return;
   const uint32_t started = uptime_ms();
   bool playing = false, drained = false;
   uint32_t acknowledged = 0;
@@ -435,7 +436,15 @@ void task(void *) {
     turn();
     stopAcknowledgements();
     AudioOutput::endAi();
-    if (cancelled()) {
+    portENTER_CRITICAL(&lock);
+    const bool stopping = cancelRequested;
+    const bool broken = fault;
+    if (!stopping) {
+      failureNeedsReconnect = broken;
+      conversation.status.workerActive = false;
+    }
+    portEXIT_CRITICAL(&lock);
+    if (stopping) {
       const bool confirmed = cancelTurn();
       portENTER_CRITICAL(&lock);
       cancelRequested = false;
@@ -446,14 +455,9 @@ void task(void *) {
       portEXIT_CRITICAL(&lock);
       continue;
     }
-    const bool broken = failed();
 #if !APP_DIAGNOSTICS_ENABLED
     if (broken) ESP_LOGE(LogTags::Ws, "Turn failed; see device status for the error code");
 #endif
-    portENTER_CRITICAL(&lock);
-    failureNeedsReconnect = broken;
-    conversation.status.workerActive = false;
-    portEXIT_CRITICAL(&lock);
   }
 }
 }
@@ -547,7 +551,9 @@ void VoiceWs::finish() {
 void VoiceWs::cancel() {
   if (!worker) return;
   portENTER_CRITICAL(&lock);
-  if (!conversation.status.workerActive || conversation.status.stage != VoiceStage::Playing || fault) {
+  const auto stage = conversation.status.stage;
+  if (!conversation.status.workerActive || fault ||
+      (stage != VoiceStage::Recording && stage != VoiceStage::Uploading && stage != VoiceStage::Playing)) {
     portEXIT_CRITICAL(&lock);
     return;
   }
