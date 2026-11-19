@@ -39,16 +39,18 @@ static_assert(rtcDateBoundaries(), "DS3231 date fields and leap years are bounde
 // No test runner, task, heap allocation or test code enters the firmware image.
 constexpr bool powerBoundaries() {
   ScreenPower power;
+  constexpr uint32_t firstTimeout = Settings::SCREEN_TIMEOUT_MS[0];
   power.touch(100);
-  if (power.shouldSleep(10099, 0)) return false;
-  if (!power.shouldSleep(10100, 0)) return false;
-  if (power.shouldSleep(10100, Settings::SCREEN_TIMEOUT_OFF)) return false;
-  if (power.shouldSleep(10100, 255)) return false;
+  if (power.shouldSleep(100 + firstTimeout - 1, 0)) return false;
+  if (!power.shouldSleep(100 + firstTimeout, 0)) return false;
+  if (power.shouldSleep(100 + firstTimeout, Settings::SCREEN_TIMEOUT_OFF)) return false;
+  if (power.shouldSleep(100 + firstTimeout, 255)) return false;
   power.sleeping = true;
-  if (power.shouldSleep(10100, 0)) return false;
+  if (power.shouldSleep(100 + firstTimeout, 0)) return false;
   power.sleeping = false;
-  power.touch(UINT32_MAX - 4999);
-  return !power.shouldSleep(4999, 0) && power.shouldSleep(5000, 0);
+  constexpr uint32_t half = firstTimeout / 2;
+  power.touch(UINT32_MAX - (half - 1));
+  return !power.shouldSleep(half - 1, 0) && power.shouldSleep(half, 0);
 }
 static_assert(powerBoundaries(), "screen timeout, blocking and timer rollover");
 

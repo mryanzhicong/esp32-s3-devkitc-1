@@ -11,6 +11,24 @@
 #include "freertos/idf_additions.h"
 #include <algorithm>
 
+namespace {
+const char *partitionTypeName(esp_partition_type_t type) {
+  switch (type) {
+    case ESP_PARTITION_TYPE_APP: return "app";
+    case ESP_PARTITION_TYPE_DATA: return "data";
+    default: return "other";
+  }
+}
+const char *partitionSubtypeName(esp_partition_subtype_t subtype) {
+  switch (subtype) {
+    case ESP_PARTITION_SUBTYPE_APP_FACTORY: return "factory";
+    case ESP_PARTITION_SUBTYPE_DATA_NVS: return "nvs";
+    case ESP_PARTITION_SUBTYPE_DATA_FAT: return "fat";
+    default: return "other";
+  }
+}
+}
+
 ResourceSnapshot ResourceMonitor::snapshot() {
   static uint32_t flashBytes = 0;
   static int64_t previousTime = 0;
@@ -49,8 +67,7 @@ ResourceSnapshot ResourceMonitor::snapshot() {
       auto &entry = result.partitions[result.partitionCount++];
       snprintf(entry.label, sizeof(entry.label), "%s", label);
       snprintf(entry.type, sizeof(entry.type), "%s/%s",
-               esp_partition_type_to_str(partition->type),
-               esp_partition_subtype_to_str(partition->subtype));
+               partitionTypeName(partition->type), partitionSubtypeName(partition->subtype));
       entry.offset = partition->address;
       entry.used = used;
       entry.total = partition->size;
@@ -67,9 +84,8 @@ ResourceSnapshot ResourceMonitor::snapshot() {
       position.offset = appPartition->address;
       position.size = appPartition->size;
       esp_image_metadata_t metadata{};
-      uint32_t imageLength = 0;
-      const bool valid = esp_image_verify(ESP_IMAGE_VERIFY, &position, &imageLength, &metadata) == ESP_OK;
-      add("factory", valid ? imageLength : 0, appPartition);
+      const bool valid = esp_image_verify(ESP_IMAGE_VERIFY, &position, &metadata) == ESP_OK;
+      add("factory", valid ? metadata.image_len : 0, appPartition);
     }
     const auto *storagePartition = esp_partition_find_first(
         ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, "storage");
