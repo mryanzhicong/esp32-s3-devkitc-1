@@ -182,8 +182,12 @@ main{
   gap:10px;
   min-height:52px;
 }
-.range-row .label{font-size:.92rem}
-.slider-field{position:relative;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px;padding:8px 0;border:1px solid var(--line);border-radius:14px;background:var(--field)}
+.range-row .label,.switch-field .label{font-size:.92rem}
+.slider-field,.switch-field{margin-top:12px;padding:8px 0;border:1px solid var(--line);border-radius:14px;background:var(--field)}
+.slider-field{position:relative;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.switch-row.switch-field{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.switch-field .label{justify-self:center;width:2em;white-space:nowrap}
+.switch-field .head-actions{grid-column:2/5;justify-self:end;margin-inline-end:16px}
 .slider-field + .slider-field{margin-top:8px}
 .slider-field .label{text-align:center;white-space:nowrap}
 .slider-field .out{text-align:center}
@@ -573,7 +577,7 @@ details[open] summary .icon{transform:rotate(90deg)}
 @keyframes shimmer{to{background-position:-200% 0}}
 .view:not([data-loaded]) .real{display:none}
 .view[data-loaded] .skeleton{display:none}
-#lightCard.dim .swatches,#lightCard.dim .range-row{opacity:.55}
+#lightCard.dim .swatches,#lightCard.dim .range-row,#lightCard.dim .switch-field{opacity:.55}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{
     animation-duration:.001ms!important;
@@ -684,8 +688,8 @@ details[open] summary .icon{transform:rotate(90deg)}
           </button>
         </div>
         <div class="range-row slider-field">
-          <label class="label" for="homeVolume">音量</label>
-          <input id="homeVolume" type="range" min="0" max="100" step="1" value="0" data-key="volume" aria-label="音量">
+          <label class="label" for="homeVolume">设备音量</label>
+          <input id="homeVolume" type="range" min="0" max="100" step="1" value="0" data-key="volume" aria-label="设备音量">
           <output class="out" id="homeVolumeVal" for="homeVolume">—</output>
           <span class="save-fb" data-fb="volume"></span>
         </div>
@@ -744,18 +748,18 @@ details[open] summary .icon{transform:rotate(90deg)}
           <div class="field-head"><span class="field-label">颜色</span><span class="save-fb" data-fb="lightColor"></span></div>
           <div class="swatches" id="settingsColors" role="group" aria-label="RGB 灯颜色"></div>
         </div>
-        <div class="field field-head">
-          <label class="field-label" for="lightFollowsVoice">灯光跟随语音</label>
-          <div class="head-actions">
-            <span class="save-fb" data-fb="lightFollowsVoice"></span>
-            <label class="switch"><input id="lightFollowsVoice" type="checkbox" role="switch" data-key="lightFollowsVoice"><span class="track"></span></label>
-          </div>
-        </div>
         <div class="range-row slider-field">
           <label class="label" for="brightness">亮度</label>
           <input id="brightness" type="range" min="0" max="100" step="1" value="0" data-key="lightBrightness" aria-label="RGB 亮度">
           <output class="out" id="brightnessVal" for="brightness">—</output>
           <span class="save-fb" data-fb="lightBrightness"></span>
+        </div>
+        <div class="switch-row switch-field">
+          <label class="label" for="lightFollowsVoice">灯光跟随语音</label>
+          <div class="head-actions">
+            <span class="save-fb" data-fb="lightFollowsVoice"></span>
+            <label class="switch"><input id="lightFollowsVoice" type="checkbox" role="switch" data-key="lightFollowsVoice"><span class="track"></span></label>
+          </div>
         </div>
       </section>
     </div>
