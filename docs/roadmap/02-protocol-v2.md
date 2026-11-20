@@ -160,7 +160,7 @@ desktop 板的固件使用同一套语音传输代码时，同样适用本计划
 
 | 步骤 | 内容 | 预计 |
 | --- | --- | --- |
-| 1 | 把协议写进 [网关 README](https://github.com/mryanzhicong/esp32-s3-devkitc-1/blob/913ce9d59432a196deeb07ab2ca2c8eb962f0be6/voice-gateway/README.md)，单独设一个"WS v2"小节 | 2 小时 |
+| 1 | 把协议写进 [网关 README](../../voice-gateway/README.md)，单独设一个"WS v2"小节 | 2 小时 |
 | 2 | 网关：协商、`turn_id`、单轮失败不断开、上下文、指令通道、`speech_end` 接口；测试 | 1 天 |
 | 3 | 固件：`hello`、`turn_id`、错误处理、上下文、指令分发器、`speech_end` | 1–2 天 |
 | 4 | 实板验证四种新旧组合（需要你操作） | 半天 |

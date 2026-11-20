@@ -9,11 +9,11 @@
 | 接线、装配和固定 | [接线与电源](docs/wiring.md)、[装配](docs/assembly.md)、[机械尺寸](docs/mechanical.md)、[引脚表](docs/pinmap.csv) |
 | 配置、编译与烧录 | [便携版固件说明](firmware/README.md)、[手机管理页改版方案](docs/web-ui-redesign.md)、[TFT 界面改版方案](docs/tft-ui-redesign.md) |
 | 上电、联调和验证 | [首次上电](docs/bring-up.md)、[整机验收](docs/acceptance.md) |
-| 部署语音服务 | [共用网关](https://github.com/mryanzhicong/esp32-s3-devkitc-1/blob/913ce9d59432a196deeb07ab2ca2c8eb962f0be6/voice-gateway/README.md) |
+| 部署语音服务 | [共用网关](voice-gateway/README.md) |
 
 便携版固件已按本版引脚、240 × 240 TFT 和两个独立按键配置。屏幕方向、按键和音频还需实物验收。
 
-根目录的 `firmware/`、`hardware/`、`simulator/` 和 `docs/` 分别存放固件、硬件、屏幕模拟器及项目资料。开发计划见[路线图](docs/roadmap/README.md)，桌面版和共用网关见[拆分前备份](https://github.com/mryanzhicong/esp32-s3-devkitc-1/tree/backup/pre-portable-restructure)。
+根目录的 `firmware/`、`hardware/`、`simulator/` 和 `docs/` 分别存放固件、硬件、屏幕模拟器及项目资料。`voice-gateway/` 存放语音网关。开发计划见[路线图](docs/roadmap/README.md)，桌面版见[拆分前备份](https://github.com/mryanzhicong/esp32-s3-devkitc-1/tree/backup/pre-portable-restructure)。
 
 ## 硬件概览
 
