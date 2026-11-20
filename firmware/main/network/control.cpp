@@ -192,6 +192,29 @@ esp_err_t Control::state(httpd_req_t *req) {
       cJSON_AddStringToObject(ota, "lastCheck", firmware.lastCheck);
       cJSON_AddStringToObject(ota, "result", firmware.result);
       cJSON_AddBoolToObject(ota, "busy", firmware.busy);
+      OtaReleaseNotes release;
+      if (OtaUpdater::candidateNotes(firmware.candidate, release) && release.text[0]) {
+        cJSON_AddStringToObject(ota, "candidateNotes", release.text);
+        cJSON_AddStringToObject(ota, "candidateDate", release.date);
+      }
+      switch (OtaUpdater::installedNotes(release)) {
+        case OtaNotesState::Loading:
+          cJSON_AddStringToObject(ota, "notesState", "loading");
+          break;
+        case OtaNotesState::Ready:
+          cJSON_AddStringToObject(ota, "notesState", "ready");
+          cJSON_AddStringToObject(ota, "installedNotes", release.text);
+          cJSON_AddStringToObject(ota, "installedDate", release.date);
+          break;
+        case OtaNotesState::Missing:
+          cJSON_AddStringToObject(ota, "notesState", "missing");
+          break;
+        case OtaNotesState::Failed:
+          cJSON_AddStringToObject(ota, "notesState", "failed");
+          break;
+        case OtaNotesState::Idle:
+          break;
+      }
     }
     if (indoor.valid) {
       cJSON_AddNumberToObject(root, "temperatureC", indoor.temperature);
@@ -215,7 +238,10 @@ esp_err_t Control::state(httpd_req_t *req) {
       cJSON_AddStringToObject(item, "label", resources.partitions[i].label);
       cJSON_AddStringToObject(item, "type", resources.partitions[i].type);
       cJSON_AddNumberToObject(item, "offset", resources.partitions[i].offset);
-      cJSON_AddNumberToObject(item, "used", resources.partitions[i].used);
+      if (resources.partitions[i].usageKnown)
+        cJSON_AddNumberToObject(item, "used", resources.partitions[i].used);
+      else
+        cJSON_AddNullToObject(item, "used");
       cJSON_AddNumberToObject(item, "total", resources.partitions[i].total);
       cJSON_AddItemToArray(partitions, item);
     }
@@ -255,6 +281,8 @@ esp_err_t Control::command(httpd_req_t *req, const char *body) {
       accepted = OtaUpdater::checkNow();
     else if (!strcmp(name, "otaInstall"))
       accepted = OtaUpdater::installNow();
+    else if (!strcmp(name, "otaNotes"))
+      accepted = OtaUpdater::loadReleaseNotes();
     else
       return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "未知操作");
     if (!accepted) {

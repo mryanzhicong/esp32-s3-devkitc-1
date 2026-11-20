@@ -438,6 +438,13 @@ input[type=range]:disabled{opacity:.45;cursor:not-allowed}
 .metric-flash{padding-bottom:0}
 .metric .bar{flex:none;width:100%;height:8px}
 .flash-parts{list-style:none;margin:0;padding:4px 0 0}
+.ota-version{border:0;background:transparent;color:var(--primary);font:inherit;padding:8px 0;cursor:pointer}
+.ota-version:hover{text-decoration:underline}
+.ota-version:disabled{color:var(--muted);cursor:default}
+.ota-notes{padding-inline-start:1.3em;overflow-wrap:anywhere}
+.ota-notes li + li{margin-top:6px}
+.ota-dialog{width:min(450px,calc(100% - 32px));max-height:80vh;overflow:auto;color:var(--text)}
+.ota-dialog::backdrop{background:rgba(0,0,0,.5)}
 .part-row{padding:8px 0;font-variant-numeric:tabular-nums}
 .part-row + .part-row{border-top:1px solid var(--line)}
 .part-name{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.82rem;overflow-wrap:anywhere}
@@ -712,6 +719,15 @@ details[open] summary .icon{transform:rotate(90deg)}
     </div>
     <div class="real">
       <section class="card">
+        <div class="card-head">
+          <h2><label for="autoUpdate">自动更新</label></h2>
+          <div class="head-actions">
+            <span class="save-fb" data-fb="autoUpdate"></span>
+            <label class="switch"><input id="autoUpdate" type="checkbox" role="switch" data-key="autoUpdate" aria-label="自动更新"><span class="track"></span></label>
+          </div>
+        </div>
+      </section>
+      <section class="card">
         <h2>AI 网关</h2>
         <div class="field">
           <div class="field-head"><span class="field-label">AI 网关协议</span><span class="save-fb" data-fb="gatewayProtocol"></span></div>
@@ -822,33 +838,6 @@ details[open] summary .icon{transform:rotate(90deg)}
         <p>字体：HarmonyOS Sans</p>
         <p>Copyright 2021 Huawei Device Co., Ltd.</p>
       </section>
-      <section class="card" id="otaCard">
-        <h2>固件更新</h2>
-        <div class="row"><span class="label">当前版本</span><span class="muted" id="otaVersion">—</span></div>
-        <div class="row"><span class="label">运行分区</span><span class="muted" id="otaPartition">—</span></div>
-        <div class="row"><span class="dot muted" id="otaPendingDot"></span><span class="label">启动确认</span><span class="muted" id="otaPendingText">—</span></div>
-        <div class="row"><span class="label">上次检查</span><span class="muted" id="otaLastCheck">从未</span></div>
-        <div class="row"><span class="label">检查结果</span><span class="muted" id="otaResult">—</span></div>
-        <p class="hint" id="otaCandidateRow" hidden>发现新版本 <strong id="otaCandidate"></strong></p>
-        <p class="hint" id="otaBadRow" hidden>跳过已知问题版本 <strong id="otaBadVersion"></strong></p>
-        <p class="error-text" id="otaNotice" hidden>未配置 OTA 下载账号，请通过 USB 串口执行 ota_login 命令后重启。</p>
-        <p class="error-text" id="otaFailed" role="status" hidden></p>
-        <div class="metric" id="otaProgressWrap" hidden>
-          <div class="metric-head"><span class="metric-label" id="otaStageText">—</span></div>
-          <div class="bar" id="otaProgressBar"><span id="otaProgressFill"></span></div>
-        </div>
-        <button id="otaCheckBtn" class="btn ghost block" type="button" data-write>
-          <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>检查更新</span>
-        </button>
-        <button id="otaInstallBtn" class="btn primary block" type="button" data-write hidden>安装新版本</button>
-        <div class="switch-row switch-field">
-          <label class="label" for="autoUpdate">自动更新</label>
-          <div class="head-actions">
-            <span class="save-fb" data-fb="autoUpdate"></span>
-            <label class="switch"><input id="autoUpdate" type="checkbox" role="switch" data-key="autoUpdate" aria-label="自动更新"><span class="track"></span></label>
-          </div>
-        </div>
-      </section>
       <section class="card">
         <h2>系统资源</h2>
         <div class="metrics">
@@ -890,6 +879,30 @@ details[open] summary .icon{transform:rotate(90deg)}
         </dl>
         <div class="row"><span class="label">运行时长</span><span id="uptime">—</span></div>
       </section>
+      <section class="card" id="otaCard">
+        <h2>固件更新</h2>
+        <div class="row"><span class="label">当前版本</span><button class="ota-version" id="otaVersion" type="button" aria-haspopup="dialog" disabled>—</button></div>
+        <div class="row"><span class="label">运行分区</span><span class="muted" id="otaPartition">—</span></div>
+        <div class="row"><span class="dot muted" id="otaPendingDot"></span><span class="label">启动确认</span><span class="muted" id="otaPendingText">—</span></div>
+        <div class="row"><span class="label">上次检查</span><span class="muted" id="otaLastCheck">从未</span></div>
+        <div class="row"><span class="label">检查结果</span><span class="muted" id="otaResult">—</span></div>
+        <p class="hint" id="otaCandidateRow" hidden>发现新版本 <strong id="otaCandidate"></strong></p>
+        <p class="hint" id="otaBadRow" hidden>跳过已知问题版本 <strong id="otaBadVersion"></strong></p>
+        <p class="error-text" id="otaNotice" hidden>未配置 OTA 下载账号，请通过 USB 串口执行 ota_login 命令后重启。</p>
+        <p class="error-text" id="otaFailed" role="status" hidden></p>
+        <div class="metric" id="otaProgressWrap" hidden>
+          <div class="metric-head"><span class="metric-label" id="otaStageText">—</span></div>
+          <div class="bar" id="otaProgressBar"><span id="otaProgressFill"></span></div>
+        </div>
+        <div id="otaCandidateNotes" hidden>
+          <p class="muted" id="otaCandidateDate" hidden></p>
+          <ul class="ota-notes" id="otaCandidateList"></ul>
+        </div>
+        <button id="otaInstallBtn" class="btn primary block" type="button" data-write hidden>安装新版本</button>
+        <button id="otaCheckBtn" class="btn ghost block" type="button" data-write>
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>检查更新</span>
+        </button>
+      </section>
       <section class="card">
         <details>
           <summary>诊断信息 <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
@@ -914,6 +927,14 @@ details[open] summary .icon{transform:rotate(90deg)}
     <a class="tab" href="#device" data-tab="device"><svg class="icon" aria-hidden="true"><use href="#i-device"></use></svg><span>设备</span></a>
   </div>
 </nav>
+
+<dialog class="card ota-dialog" id="otaNotesDialog" aria-labelledby="otaNotesTitle">
+  <h2 id="otaNotesTitle">更新说明</h2>
+  <p class="muted" id="otaInstalledDate" hidden></p>
+  <p class="muted" id="otaNotesMessage" role="status"></p>
+  <ul class="ota-notes" id="otaInstalledList" hidden></ul>
+  <form method="dialog"><button class="btn ghost block" type="submit">关闭</button></form>
+</dialog>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <div id="mockbar" class="mockbar" hidden>
@@ -1352,6 +1373,7 @@ details[open] summary .icon{transform:rotate(90deg)}
 
   function renderSettings() {
     var values = state.settings || {};
+    setSwitch('autoUpdate', values.autoUpdate === undefined ? 1 : values.autoUpdate);
     setRange('brightness', values.lightBrightness, state.limits.lightBrightness || 100);
     setSwitch('light', values.light);
     setSwitch('lightFollowsVoice', values.lightFollowsVoice);
@@ -1367,7 +1389,9 @@ details[open] summary .icon{transform:rotate(90deg)}
     var host = el('flashParts');
     var rows = (Array.isArray(partitions) ? partitions : []).map(function (part) {
       var total = Math.max(0, num(part.total) || 0);
-      var used = Math.max(0, num(part.used) || 0);
+      var used = num(part.used);
+      if (used !== null) used = Math.max(0, used);
+      var available = used === null ? null : Math.max(0, total - used);
       var row = document.createElement('li');
       row.className = 'part-row';
 
@@ -1382,7 +1406,7 @@ details[open] summary .icon{transform:rotate(90deg)}
 
       var stats = document.createElement('div');
       stats.className = 'part-stats';
-      [['总计', total], ['已用', used], ['剩余', Math.max(0, total - used)]].forEach(function (metric) {
+      [['总计', total], ['已用', used], ['剩余', available]].forEach(function (metric) {
         var item = document.createElement('span');
         var size = document.createElement('span');
         size.className = 'part-size';
@@ -1488,7 +1512,9 @@ details[open] summary .icon{transform:rotate(90deg)}
   function renderOta(data) {
     data = data || {};
     var ota = otaInfo(data);
-    el('otaVersion').textContent = otaText(data.version, '—');
+    var version = el('otaVersion');
+    version.textContent = otaText(data.version, '—');
+    version.disabled = !data.version;
     el('otaPartition').textContent = otaText(data.partition, '—');
     var pending = data.otaPending === true;
     el('otaPendingDot').className = 'dot ' + (pending ? 'warn' : 'ok');
@@ -1498,6 +1524,10 @@ details[open] summary .icon{transform:rotate(90deg)}
 
     el('otaCandidateRow').hidden = !ota.candidate;
     el('otaCandidate').textContent = ota.candidate;
+    var release = data.ota || {};
+    el('otaCandidateNotes').hidden = !ota.candidate || !release.candidateNotes;
+    renderReleaseNotes('otaCandidate', release.candidateDate, release.candidateNotes);
+    renderInstalledNotes(data);
     el('otaBadRow').hidden = !ota.badVersion;
     el('otaBadVersion').textContent = ota.badVersion;
     el('otaNotice').hidden = ota.configured;
@@ -1523,8 +1553,58 @@ details[open] summary .icon{transform:rotate(90deg)}
     var install = el('otaInstallBtn');
     install.hidden = !ota.candidate || ota.busy;
     install.textContent = state.otaAction === 'otaInstall' ? '安装中…' : '安装新版本';
+  }
 
-    setSwitch('autoUpdate', state.settings.autoUpdate === undefined ? 1 : state.settings.autoUpdate);
+  function renderReleaseNotes(prefix, date, text) {
+    var dateLabel = el(prefix + 'Date');
+    dateLabel.textContent = date || '';
+    dateLabel.hidden = !date;
+    var list = el(prefix + 'List');
+    var lines = typeof text === 'string' ? text.split('\n').filter(Boolean) : [];
+    list.replaceChildren(...lines.map(function (line) {
+      var item = document.createElement('li');
+      item.textContent = line;
+      return item;
+    }));
+    list.hidden = lines.length === 0;
+  }
+
+  var notesError = '';
+  function renderInstalledNotes(data) {
+    if (!el('otaNotesDialog').open) return;
+    var release = data.ota || {};
+    var show = !notesError && release.notesState === 'ready';
+    renderReleaseNotes('otaInstalled', show ? release.installedDate : '', show ? release.installedNotes : '');
+    var message = el('otaNotesMessage');
+    message.hidden = show;
+    message.textContent = notesError || (release.notesState === 'missing' ? '暂无更新说明' :
+      release.notesState === 'failed' ? '读取更新说明失败，请重试' : '正在读取更新说明…');
+  }
+
+  async function openInstalledNotes() {
+    var data = state.control || {};
+    if (!data.version) return;
+    notesError = '';
+    el('otaNotesTitle').textContent = data.version + ' 更新说明';
+    el('otaNotesDialog').showModal();
+    renderInstalledNotes(data);
+    if (!otaOnline(data) || !otaInfo(data).configured) {
+      if (!data.ota || data.ota.notesState !== 'ready') {
+        notesError = '设备需要联网并配置 OTA 下载账号';
+        renderInstalledNotes(data);
+      }
+      return;
+    }
+    try {
+      await post('/control', { action: 'otaNotes' });
+      data = state.control || {};
+      if (data.ota) data.ota.notesState = 'loading';
+      renderInstalledNotes(data);
+      refresh(true);
+    } catch (error) {
+      notesError = error.message || '读取更新说明失败，请重试';
+      renderInstalledNotes(state.control || {});
+    }
   }
 
   function renderNetworkStatus() {
@@ -2134,6 +2214,7 @@ details[open] summary .icon{transform:rotate(90deg)}
     el('apKeyToggle').addEventListener('click', toggleApKey);
     el('apSave').addEventListener('click', saveHotspot);
     el('scanBtn').addEventListener('click', scan);
+    el('otaVersion').addEventListener('click', openInstalledNotes);
     el('otaCheckBtn').addEventListener('click', function () { runOtaAction('otaCheck'); });
     el('otaInstallBtn').addEventListener('click', function () { runOtaAction('otaInstall'); });
     window.addEventListener('hashchange', route);
@@ -2207,12 +2288,12 @@ details[open] summary .icon{transform:rotate(90deg)}
         },
         partitions: [
           { label: 'nvs', type: 'data/nvs', offset: 0x9000, used: 18432, total: 20480 },
-          { label: 'otadata', type: 'data/ota', offset: 0xE000, used: 128, total: 8192 },
+          { label: 'otadata', type: 'data/ota', offset: 0xE000, used: null, total: 8192 },
           { label: 'ota_0', type: 'app/ota_0', offset: 0x10000, used: 1234567, total: 8388608 },
           { label: 'ota_1', type: 'app/ota_1', offset: 0x810000, used: 0, total: 8388608 },
           { label: 'font', type: 'data/font', offset: 0x1010000, used: 245760, total: 10485760 },
-          { label: 'model', type: 'data/model', offset: 0x1A10000, used: 0, total: 3145728 },
-          { label: 'storage', type: 'data/fat', offset: 0x1D10000, used: 0, total: 3080192 }
+          { label: 'model', type: 'data/spiffs', offset: 0x1A10000, used: null, total: 3145728 },
+          { label: 'storage', type: 'data/fat', offset: 0x1D10000, used: null, total: 3080192 }
         ],
         uptime: 8000,
         result: '已保存',
@@ -2285,6 +2366,15 @@ details[open] summary .icon{transform:rotate(90deg)}
     if (!mock.control.settings.wifiEnabled || !mock.control.ssid) throw new Error('Wi-Fi 未连接');
     if (!ota.configured) throw new Error('未配置 OTA 下载账号');
     if (ota.busy) throw new Error('设备忙，请稍候');
+    if (action === 'otaNotes') {
+      ota.notesState = 'loading';
+      setTimeout(function () {
+        ota.notesState = 'ready';
+        ota.installedDate = '2026-11-20';
+        ota.installedNotes = '优化语音和 OTA 的内存使用。';
+      }, 500);
+      return { action: action, ok: true };
+    }
     if (action === 'otaCheck') {
       ota.stage = 'checking';
       ota.busy = true;
@@ -2297,6 +2387,8 @@ details[open] summary .icon{transform:rotate(90deg)}
         ota.busy = false;
         ota.progress = 0;
         ota.candidate = next;
+        ota.candidateDate = next ? '2026-11-20' : '';
+        ota.candidateNotes = next ? '优化固件更新提示。\n完善 Flash 分区显示。' : '';
         ota.lastCheck = mockClock();
         ota.result = next ? '发现新版本 ' + next : '已是最新版本';
       }, 1200);
@@ -2391,7 +2483,7 @@ details[open] summary .icon{transform:rotate(90deg)}
     }
     if (route === '/control' && method === 'POST') {
       var body = JSON.parse((options && options.body) || '{}');
-      if (body.action === 'otaCheck' || body.action === 'otaInstall') {
+      if (body.action === 'otaCheck' || body.action === 'otaInstall' || body.action === 'otaNotes') {
         return mockOtaAction(body.action);
       }
       var nextId = String(++mock.id);

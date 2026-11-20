@@ -43,20 +43,24 @@ constexpr bool alphanumeric(char c) {
 
 // The device only accepts an image name that lives next to the manifest. Absolute
 // URLs, path traversal and separators are rejected before any request is sent.
-constexpr bool validImageName(const char *name) {
+constexpr bool validFileName(const char *name) {
   if (!name || !*name) return false;
   const size_t size = length(name);
   if (size + 1 > ImageCapacity) return false;
   if (name[0] == '.') return false;
-  if (size < 5 || name[size - 4] != '.' || name[size - 3] != 'b' || name[size - 2] != 'i' ||
-      name[size - 1] != 'n')
-    return false;
+
   for (size_t i = 0; i < size; ++i) {
     const char c = name[i];
     if (!(alphanumeric(c) || c == '.' || c == '_' || c == '-')) return false;
     if (c == '.' && i + 1 < size && name[i + 1] == '.') return false;
   }
   return true;
+}
+
+constexpr bool validImageName(const char *name) {
+  if (!validFileName(name)) return false;
+  const size_t size = length(name);
+  return size >= 5 && equal(name + size - 4, ".bin");
 }
 
 constexpr int hexValue(char c) {
@@ -102,9 +106,9 @@ constexpr bool acceptableSize(uint32_t size, uint32_t slotSize) {
 // is a valid way to downgrade.
 constexpr bool sameVersion(const char *a, const char *b) { return equal(a, b); }
 
-// Joins the versioned image name with the directory of the manifest URL.
-constexpr bool imageUrl(const char *manifestUrl, const char *image, char *out, size_t size) {
-  if (!manifestUrl || !validImageName(image) || !out || !size) return false;
+// Joins an OTA filename with the directory of the manifest URL.
+constexpr bool siblingUrl(const char *manifestUrl, const char *image, char *out, size_t size) {
+  if (!manifestUrl || !validFileName(image) || !out || !size) return false;
   size_t end = 0;
   for (size_t i = 0; manifestUrl[i]; ++i)
     if (manifestUrl[i] == '/') end = i + 1;
@@ -114,6 +118,10 @@ constexpr bool imageUrl(const char *manifestUrl, const char *image, char *out, s
   for (size_t i = 0; image[i]; ++i) out[end + i] = image[i];
   out[end + length(image)] = 0;
   return true;
+}
+
+constexpr bool imageUrl(const char *manifestUrl, const char *image, char *out, size_t size) {
+  return validImageName(image) && siblingUrl(manifestUrl, image, out, size);
 }
 
 }  // namespace OtaManifest

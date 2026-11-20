@@ -19,6 +19,13 @@ struct OtaStatus {
   char result[64] = "";        // human readable outcome of the last check or install
 };
 
+struct OtaReleaseNotes {
+  char date[11] = "";
+  char text[1025] = "";
+};
+
+enum class OtaNotesState : uint8_t { Idle, Loading, Ready, Missing, Failed };
+
 namespace OtaUpdater {
 // Reads the running image, the OTA credentials and the rollback bookkeeping, then
 // starts the worker task. Call once after NVS and the network are initialised.
@@ -33,6 +40,9 @@ bool pendingVerify();
 // Manual requests from the screen or the management page.
 bool checkNow();
 bool installNow();
+bool loadReleaseNotes();
+bool candidateNotes(const char *version, OtaReleaseNotes &release);
+OtaNotesState installedNotes(OtaReleaseNotes &release);
 
 // Published by the controller: automatic installs only start while the device is
 // idle, and only when the "automatic update" setting is enabled.

@@ -37,7 +37,7 @@ constexpr char NvsBadVersionKey[] = "bad-version";
 constexpr size_t UrlCapacity = 192;
 constexpr size_t AuthorizationCapacity = 192;
 constexpr size_t CredentialCapacity = 64;
-constexpr size_t ManifestBodyCapacity = 768;
+constexpr size_t ManifestBodyCapacity = 4096;
 constexpr size_t ErrorCapacity = 64;
 constexpr uint32_t ReadBackChunk = 4096;
 
@@ -49,7 +49,7 @@ constexpr uint32_t ConfirmStableMs = 60000;
 constexpr uint32_t ConfirmDeadlineMs = 10 * 60 * 1000;
 
 enum class Stage : uint8_t { Idle, Checking, Downloading, Verifying, Reboot, Failed };
-enum class Request : uint8_t { None, Check, Install };
+enum class Request : uint8_t { None, Check, Install, Notes };
 
 const char *stageName(Stage stage) {
   switch (stage) {
@@ -76,7 +76,11 @@ struct Shared {
   OtaStatus published;
   OtaManifest::Fields candidate;  // valid while published.candidate is not empty
   Credentials credentials;
+  OtaReleaseNotes candidateNotes;
+  OtaReleaseNotes installedNotes;
+  OtaNotesState notesState = OtaNotesState::Idle;
   Request request = Request::None;
+  bool active = false;
   bool ready = false;
   bool pending = false;       // the running image waits for esp_ota_mark_app_valid_cancel_rollback()
   bool manifestSeen = false;  // a manifest was fetched since boot, the confirmation requirement
@@ -220,7 +224,26 @@ bool buildAuthorization(char *out, size_t size) {
   return written > 0 && static_cast<size_t>(written) < size;
 }
 
-bool parseManifest(const char *body, OtaManifest::Fields &fields, char *error, size_t errorSize) {
+void parseReleaseNotes(const cJSON *manifest, OtaReleaseNotes &release) {
+  const auto *date = cJSON_GetObjectItemCaseSensitive(manifest, "released_at");
+  if (cJSON_IsString(date) && strlen(date->valuestring) == sizeof release.date - 1)
+    copyText(release.date, sizeof release.date, date->valuestring);
+  const auto *notes = cJSON_GetObjectItemCaseSensitive(manifest, "notes");
+  if (!cJSON_IsArray(notes)) return;
+  size_t used = 0;
+  const cJSON *note = nullptr;
+  cJSON_ArrayForEach(note, notes) {
+    if (!cJSON_IsString(note) || !note->valuestring[0]) continue;
+    const size_t length = strlen(note->valuestring);
+    if (length >= sizeof release.text - used - (used != 0)) break;
+    if (used) release.text[used++] = '\n';
+    memcpy(release.text + used, note->valuestring, length + 1);
+    used += length;
+  }
+}
+
+bool parseManifest(const char *body, OtaManifest::Fields &fields, OtaReleaseNotes &notes,
+                   char *error, size_t errorSize) {
   cJSON *json = cJSON_Parse(body);
   if (!json) return fail(error, errorSize, "清单不是有效 JSON");
   const auto copyString = [](const cJSON *item, char *out, size_t size) {
@@ -261,20 +284,17 @@ bool parseManifest(const char *body, OtaManifest::Fields &fields, char *error, s
     cJSON_Delete(json);
     return fail(error, errorSize, "清单的版本、镜像名或摘要无效");
   }
-  const esp_partition_t *slot = esp_ota_get_next_update_partition(nullptr);
-  if (!slot || !OtaManifest::acceptableSize(fields.size, slot->size)) {
-    cJSON_Delete(json);
-    return fail(error, errorSize, "镜像大小超出可用分区");
-  }
+  parseReleaseNotes(json, notes);
   cJSON_Delete(json);
   return true;
 }
 
-bool httpGetManifest(OtaManifest::Fields &fields, char *error, size_t errorSize) {
-  if (strncmp(FirmwareConfig::FIRMWARE_URL, "https://", 8) != 0)
+bool httpGetManifest(const char *url, OtaManifest::Fields &fields, OtaReleaseNotes &notes,
+                     char *error, size_t errorSize, bool *missing = nullptr) {
+  if (strncmp(url, "https://", 8) != 0)
     return fail(error, errorSize, "清单地址必须使用 HTTPS");
   esp_http_client_config_t config = {};
-  config.url = FirmwareConfig::FIRMWARE_URL;
+  config.url = url;
   config.crt_bundle_attach = esp_crt_bundle_attach;
   config.timeout_ms = 15000;
   config.disable_auto_redirect = true;
@@ -286,7 +306,7 @@ bool httpGetManifest(OtaManifest::Fields &fields, char *error, size_t errorSize)
   if (buildAuthorization(authorization, sizeof authorization))
     esp_http_client_set_header(client, "Authorization", authorization);
   esp_http_client_set_header(client, "Accept", "application/json");
-  char body[ManifestBodyCapacity] = {};
+
   size_t used = 0;
   bool opened = false;
   int status = 0;
@@ -307,6 +327,7 @@ bool httpGetManifest(OtaManifest::Fields &fields, char *error, size_t errorSize)
     return fail(error, errorSize, "下载账号被拒绝");
   }
   if (status != 200) {
+    if (missing) *missing = status == 404;
     esp_http_client_cleanup(client);
     snprintf(error, errorSize, "清单返回 HTTP %d", status);
     return false;
@@ -315,17 +336,24 @@ bool httpGetManifest(OtaManifest::Fields &fields, char *error, size_t errorSize)
     esp_http_client_cleanup(client);
     return fail(error, errorSize, "清单大小异常");
   }
-  while (used + 1 < sizeof body) {
-    const int bytes = esp_http_client_read(client, body + used, sizeof body - 1 - used);
+  const size_t length = static_cast<size_t>(contentLength);
+  const std::unique_ptr<char, decltype(&free)> body(
+      static_cast<char *>(heap_caps_malloc(length + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)), free);
+  if (!body) {
+    esp_http_client_cleanup(client);
+    return fail(error, errorSize, "内存不足");
+  }
+  while (used < length) {
+    const int bytes = esp_http_client_read(client, body.get() + used, length - used);
     if (bytes <= 0) break;
     used += bytes;
   }
   const bool complete = esp_http_client_is_complete_data_received(client);
   esp_http_client_cleanup(client);
-  if (!complete || used != static_cast<size_t>(contentLength))
+  if (!complete || used != length)
     return fail(error, errorSize, "清单下载不完整");
-  body[used] = 0;
-  return parseManifest(body, fields, error, errorSize);
+  body.get()[used] = 0;
+  return parseManifest(body.get(), fields, notes, error, errorSize);
 }
 
 bool partitionDigest(const esp_partition_t *slot, uint32_t length, char hex[OtaManifest::Sha256Capacity]) {
@@ -500,11 +528,12 @@ void clearCandidate() {
   portEXIT_CRITICAL(&stateLock);
 }
 
-void storeCandidate(const OtaManifest::Fields &fields) {
+void storeCandidate(const OtaManifest::Fields &fields, const OtaReleaseNotes &notes) {
   char result[64] = {};
   snprintf(result, sizeof result, "发现新版本 %s", fields.version);
   portENTER_CRITICAL(&stateLock);
   shared.candidate = fields;
+  shared.candidateNotes = notes;
   copyText(shared.published.candidate, sizeof shared.published.candidate, fields.version);
   copyText(shared.published.result, sizeof shared.published.result, result);
   portEXIT_CRITICAL(&stateLock);
@@ -516,7 +545,13 @@ void runCheck(bool thenInstall) {
   publishStage(Stage::Checking, "正在检查更新");
   OtaManifest::Fields fields;
   char error[ErrorCapacity] = {};
-  const bool fetched = httpGetManifest(fields, error, sizeof error);
+  OtaReleaseNotes notes;
+  bool fetched = httpGetManifest(FirmwareConfig::FIRMWARE_URL, fields, notes, error, sizeof error);
+  if (fetched) {
+    const auto *slot = esp_ota_get_next_update_partition(nullptr);
+    if (!slot || !OtaManifest::acceptableSize(fields.size, slot->size))
+      fetched = fail(error, sizeof error, "镜像大小超出可用分区");
+  }
   char checked[16] = {};
   localTime(checked, sizeof checked);
   portENTER_CRITICAL(&stateLock);
@@ -546,7 +581,7 @@ void runCheck(bool thenInstall) {
     publishStage(Stage::Idle, "跳过已知问题版本");
     return;
   }
-  storeCandidate(fields);
+  storeCandidate(fields, notes);
   if (thenInstall) runInstall();
   else publishStage(Stage::Idle);
 }
@@ -573,6 +608,30 @@ void runInstall() {
   }
 }
 
+void runReleaseNotes() {
+  const auto *running = esp_app_get_description();
+  char name[OtaManifest::ImageCapacity] = {};
+  snprintf(name, sizeof name, "manifest-%.31s.json", running->version);
+  char url[UrlCapacity] = {};
+  OtaReleaseNotes release;
+  OtaNotesState state = OtaNotesState::Failed;
+  if (OtaManifest::siblingUrl(FirmwareConfig::FIRMWARE_URL, name, url, sizeof url)) {
+    OtaManifest::Fields metadata;
+    char error[ErrorCapacity] = {};
+    bool missing = false;
+    if (httpGetManifest(url, metadata, release, error, sizeof error, &missing) &&
+        OtaManifest::sameVersion(metadata.version, running->version)) {
+      state = release.text[0] ? OtaNotesState::Ready : OtaNotesState::Missing;
+    } else if (missing) {
+      state = OtaNotesState::Missing;
+    }
+  }
+  portENTER_CRITICAL(&stateLock);
+  shared.installedNotes = release;
+  shared.notesState = state;
+  portEXIT_CRITICAL(&stateLock);
+}
+
 void worker(void *) {
   for (;;) {
     xSemaphoreTake(wake, pdMS_TO_TICKS(500));
@@ -580,13 +639,14 @@ void worker(void *) {
     portENTER_CRITICAL(&stateLock);
     request = shared.request;
     shared.request = Request::None;
+    shared.active = request != Request::None;
     portEXIT_CRITICAL(&stateLock);
     if (request == Request::None) continue;
-    if (request == Request::Check) {
-      runCheck(false);
-    } else {
-      runCheck(true);
-    }
+    if (request == Request::Notes) runReleaseNotes();
+    else runCheck(request == Request::Install);
+    portENTER_CRITICAL(&stateLock);
+    shared.active = false;
+    portEXIT_CRITICAL(&stateLock);
   }
 }
 
@@ -594,8 +654,12 @@ bool requestUpdate(Request request) {
   const bool connected = NetworkServices::connected();
   portENTER_CRITICAL(&stateLock);
   const bool accepted =
-      shared.ready && shared.configured && connected && !shared.published.busy;
-  if (accepted) shared.request = request;
+      shared.ready && shared.configured && connected && !shared.active &&
+      shared.request == Request::None && !shared.published.busy;
+  if (accepted) {
+    shared.request = request;
+    if (request == Request::Notes) shared.notesState = OtaNotesState::Loading;
+  }
   portEXIT_CRITICAL(&stateLock);
   if (accepted) xSemaphoreGive(wake);
   return accepted;
@@ -695,17 +759,15 @@ void OtaUpdater::update(uint32_t now) {
   if (configured && connected) {
     bool due = false;
     portENTER_CRITICAL(&stateLock);
-    if (!shared.firstCheckStarted) {
-      if (now - shared.bootMs >= FirstCheckDelayMs) {
-        shared.firstCheckStarted = true;
-        due = true;
-      }
-    } else if (now - shared.lastCheckMs >= CheckIntervalMs) {
-      shared.lastCheckMs = now;
-      due = true;
-    }
+    due = shared.firstCheckStarted ? now - shared.lastCheckMs >= CheckIntervalMs :
+                                    now - shared.bootMs >= FirstCheckDelayMs;
     portEXIT_CRITICAL(&stateLock);
-    if (due) requestUpdate(Request::Check);
+    if (due && requestUpdate(Request::Check)) {
+      portENTER_CRITICAL(&stateLock);
+      shared.firstCheckStarted = true;
+      shared.lastCheckMs = now;
+      portEXIT_CRITICAL(&stateLock);
+    }
   }
   bool autoUpdate = false;
   bool idle = false;
@@ -751,6 +813,24 @@ bool OtaUpdater::pendingVerify() {
 bool OtaUpdater::checkNow() { return requestUpdate(Request::Check); }
 
 bool OtaUpdater::installNow() { return requestUpdate(Request::Install); }
+
+bool OtaUpdater::loadReleaseNotes() { return requestUpdate(Request::Notes); }
+
+bool OtaUpdater::candidateNotes(const char *version, OtaReleaseNotes &release) {
+  portENTER_CRITICAL(&stateLock);
+  const bool matches = version[0] && OtaManifest::sameVersion(version, shared.published.candidate);
+  if (matches) release = shared.candidateNotes;
+  portEXIT_CRITICAL(&stateLock);
+  return matches;
+}
+
+OtaNotesState OtaUpdater::installedNotes(OtaReleaseNotes &release) {
+  portENTER_CRITICAL(&stateLock);
+  const OtaNotesState state = shared.notesState;
+  if (state == OtaNotesState::Ready) release = shared.installedNotes;
+  portEXIT_CRITICAL(&stateLock);
+  return state;
+}
 
 void OtaUpdater::setIdle(bool idle) {
   portENTER_CRITICAL(&stateLock);

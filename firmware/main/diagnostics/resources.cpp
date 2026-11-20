@@ -21,14 +21,48 @@ const char *partitionTypeName(esp_partition_type_t type) {
     default: return "other";
   }
 }
-const char *partitionSubtypeName(esp_partition_subtype_t subtype) {
-  if (subtype == TftFonts::PartitionSubtype) return "font";
-  switch (subtype) {
-    case ESP_PARTITION_SUBTYPE_APP_FACTORY: return "factory";
+const char *partitionSubtypeName(const esp_partition_t &partition) {
+  if (partition.type == ESP_PARTITION_TYPE_APP)
+    return partition.subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY ? "factory" : "other";
+  if (partition.type != ESP_PARTITION_TYPE_DATA) return "other";
+  if (partition.subtype == TftFonts::PartitionSubtype) return "font";
+  switch (partition.subtype) {
+    case ESP_PARTITION_SUBTYPE_DATA_OTA: return "ota";
     case ESP_PARTITION_SUBTYPE_DATA_NVS: return "nvs";
     case ESP_PARTITION_SUBTYPE_DATA_FAT: return "fat";
+    case ESP_PARTITION_SUBTYPE_DATA_SPIFFS: return "spiffs";
     default: return "other";
   }
+}
+
+bool measurePartitionUsage(const esp_partition_t &partition, uint32_t &used) {
+  if (partition.type == ESP_PARTITION_TYPE_APP) {
+    uint8_t magic = 0;
+    if (esp_partition_read(&partition, 0, &magic, sizeof magic) != ESP_OK) return false;
+    if (magic == 0xff) {
+      used = 0;
+      return true;
+    }
+    esp_partition_pos_t position{};
+    position.offset = partition.address;
+    position.size = partition.size;
+    esp_image_metadata_t metadata{};
+    if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &position, &metadata) != ESP_OK) return false;
+    used = metadata.image_len;
+    return true;
+  }
+  if (partition.type != ESP_PARTITION_TYPE_DATA) return false;
+  if (partition.subtype == ESP_PARTITION_SUBTYPE_DATA_NVS) {
+    nvs_stats_t stats{};
+    if (nvs_get_stats(partition.label, &stats) != ESP_OK) return false;
+    used = stats.used_entries * 32;
+    return true;
+  }
+  if (partition.subtype == TftFonts::PartitionSubtype) {
+    used = TftFonts::imageBytes(&partition);
+    return true;
+  }
+  return false;
 }
 }
 
@@ -64,40 +98,29 @@ ResourceSnapshot ResourceMonitor::snapshot() {
   // Cache the initial partition sample and include it in every snapshot.
   static bool partitionsReady = false;
   static uint8_t partitionCount = 0;
-  static PartitionUsage partitions[4] = {};
+  static PartitionUsage partitions[ResourceSnapshot::PartitionCapacity] = {};
   if (!partitionsReady) {
-    partitionsReady = true;
-    const auto add = [](const char *label, uint32_t used, const esp_partition_t *partition) {
-      if (!partition || partitionCount >= std::size(partitions)) return;
+    auto iterator = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
+    while (iterator && partitionCount < std::size(partitions)) {
+      const auto &partition = *esp_partition_get(iterator);
       auto &entry = partitions[partitionCount++];
-      snprintf(entry.label, sizeof(entry.label), "%s", label);
-      snprintf(entry.type, sizeof(entry.type), "%s/%s",
-               partitionTypeName(partition->type), partitionSubtypeName(partition->subtype));
-      entry.offset = partition->address;
-      entry.used = used;
-      entry.total = partition->size;
-    };
-    const auto *nvsPartition = esp_partition_find_first(
-        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
-    nvs_stats_t nvsStats{};
-    if (nvsPartition && nvs_get_stats("nvs", &nvsStats) == ESP_OK)
-      add("nvs", nvsStats.used_entries * 32, nvsPartition);
-    const auto *appPartition = esp_partition_find_first(
-        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
-    if (appPartition) {
-      esp_partition_pos_t position{};
-      position.offset = appPartition->address;
-      position.size = appPartition->size;
-      esp_image_metadata_t metadata{};
-      const bool valid = esp_image_verify(ESP_IMAGE_VERIFY, &position, &metadata) == ESP_OK;
-      add("factory", valid ? metadata.image_len : 0, appPartition);
+      snprintf(entry.label, sizeof entry.label, "%.16s", partition.label);
+      if (partition.type == ESP_PARTITION_TYPE_APP &&
+          partition.subtype >= ESP_PARTITION_SUBTYPE_APP_OTA_MIN &&
+          partition.subtype < ESP_PARTITION_SUBTYPE_APP_OTA_MAX) {
+        snprintf(entry.type, sizeof entry.type, "app/ota_%u",
+                 static_cast<unsigned>(partition.subtype - ESP_PARTITION_SUBTYPE_APP_OTA_MIN));
+      } else {
+        snprintf(entry.type, sizeof entry.type, "%s/%s",
+                 partitionTypeName(partition.type), partitionSubtypeName(partition));
+      }
+      entry.offset = partition.address;
+      entry.total = partition.size;
+      entry.usageKnown = measurePartitionUsage(partition, entry.used);
+      iterator = esp_partition_next(iterator);
     }
-    const auto *fontPartition = esp_partition_find_first(
-        ESP_PARTITION_TYPE_DATA, TftFonts::PartitionSubtype, "font");
-    if (fontPartition) add("font", TftFonts::imageBytes(fontPartition), fontPartition);
-    const auto *storagePartition = esp_partition_find_first(
-        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, "storage");
-    if (storagePartition) add("storage", 0, storagePartition);
+    esp_partition_iterator_release(iterator);
+    partitionsReady = partitionCount > 0;
   }
   result.partitionCount = partitionCount;
   std::copy_n(partitions, partitionCount, result.partitions);

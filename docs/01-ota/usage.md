@@ -46,15 +46,15 @@ set(PROJECT_VER "1.0.1")
 
 ### 在 Linux 上上传构建产物
 
-用现有 SSH 上传账号把构建产物交给服务器。下面从能访问该文件的 Linux 机器执行，示例以 `root` 登录服务器。如果构建产物已在服务器上，把它放到同一个上传路径 `/root/DevKitC-Portable.bin`。
+先在 [CHANGELOG.md](../../firmware/CHANGELOG.md) 中记录本版改动，RPM 条目末尾使用相同版本号，每行写一条 `- ` 开头的说明。用现有 SSH 上传账号把镜像和日志放在服务器的 `/root/`，文件名分别为 `DevKitC-Portable.bin` 和 `CHANGELOG.md`。
 
 ```bash
-scp ./DevKitC-Portable.bin root@file.example.com:/root/DevKitC-Portable.bin
+scp ./DevKitC-Portable.bin ./CHANGELOG.md root@file.example.com:/root/
 ```
 
 ### 在 Linux 服务器上发布
 
-先按[部署指导](server-deployment.md#3-发布和验证)确认 OTA 目录已启用认证。确认镜像已上传到 `/root/DevKitC-Portable.bin`。服务器需要 `python3` 和 `curl`。整段复制到服务器的 Bash 终端执行，脚本直接读取镜像里的版本号。
+先按[部署指导](server-deployment.md#3-发布和验证)确认 OTA 目录已启用认证。服务器需要 `python3` 和 `curl`。整段复制到服务器的 Bash 终端执行，脚本从镜像读取版本，并从同版本的 changelog 条目提取日期和说明。为兼容旧固件，发布脚本将清单限制为 767 字节。
 
 ```bash
 (
@@ -65,32 +65,62 @@ scp ./DevKitC-Portable.bin root@file.example.com:/root/DevKitC-Portable.bin
   base_url=https://file.example.com/ota/portable
 
   stage=$(mktemp -d "$ota_dir/.release.XXXXXXXX")
-  trap 'rm -f -- "$stage/image.bin" "$stage/download.bin" "$stage/manifest.json"; rmdir -- "$stage"' EXIT
+  trap 'rm -f -- "$stage/image.bin" "$stage/download.bin" "$stage/manifest.json" "$stage/archive.json"; rmdir -- "$stage"' EXIT
   install -m 0644 -- "$source_bin" "$stage/image.bin"
 
-  version=$(python3 - "$stage/image.bin" <<'PY'
+  version=$(python3 - "$stage/image.bin" /root/CHANGELOG.md "$stage/manifest.json" <<'PY'
+import hashlib
+import json
 import re
 import struct
 import sys
+from datetime import date
+from pathlib import Path
 
-# ESP-IDF app descriptor: magic at 0x20, version at 0x30, project at 0x50.
-with open(sys.argv[1], "rb") as image:
-    header = image.read(0x120)
-if len(header) != 0x120 or header[0] != 0xE9 or struct.unpack_from("<I", header, 0x20)[0] != 0xABCD5432:
-    sys.exit("Invalid ESP-IDF application image")
-if header[0x50:0x70].split(b"\0", 1)[0] != b"DevKitC-Portable":
+image_path, changelog_path, manifest_path = map(Path, sys.argv[1:])
+image = image_path.read_bytes()
+if not 0x120 <= len(image) <= 0x800000 or image[0] != 0xE9 or struct.unpack_from("<I", image, 0x20)[0] != 0xABCD5432:
+    sys.exit("Invalid ESP-IDF application image or image exceeds the OTA slot")
+if image[0x50:0x70].split(b"\0", 1)[0] != b"DevKitC-Portable":
     sys.exit("Expected DevKitC-Portable application image")
-version = header[0x30:0x50].split(b"\0", 1)[0]
-if not re.fullmatch(rb"[A-Za-z0-9._-]{1,31}", version) or b".." in version + b".bin":
+raw_version = image[0x30:0x50].split(b"\0", 1)[0]
+if not re.fullmatch(rb"[A-Za-z0-9._-]{1,31}", raw_version) or b".." in raw_version + b".bin":
     sys.exit("Invalid firmware version in the image")
-print(version.decode("ascii"))
+version = raw_version.decode("ascii")
+
+changelog = changelog_path.read_text(encoding="utf-8-sig")
+entry = re.search(
+    r"^\* [A-Za-z]{3} ([A-Za-z]{3}) (\d{1,2}) (\d{4}) .* - "
+    + re.escape(version) + r"[ \t]*\n([\s\S]*?)(?=^\* |^\x60{3}|\Z)",
+    changelog, re.MULTILINE,
+)
+if not entry:
+    sys.exit("No changelog entry for firmware version " + version)
+month, day, year, description = entry.groups()
+months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+released_at = date(int(year), months.index(month) + 1, int(day)).isoformat()
+notes = [line[2:].strip() for line in description.splitlines() if line.startswith("- ") and line[2:].strip()]
+if not notes:
+    sys.exit("No release notes in the changelog entry for " + version)
+
+manifest = {
+    "board": "portable",
+    "project": "DevKitC-Portable",
+    "version": version,
+    "image": f"DevKitC-Portable-{version}.bin",
+    "size": len(image),
+    "sha256": hashlib.sha256(image).hexdigest(),
+    "released_at": released_at,
+    "notes": notes,
+}
+content = (json.dumps(manifest, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+if len(content) >= 768:
+    sys.exit("OTA manifest exceeds 767 bytes for older firmware; shorten the release notes")
+manifest_path.write_bytes(content)
+print(version)
 PY
   )
   image="DevKitC-Portable-${version}.bin"
-
-  size=$(stat -c '%s' -- "$stage/image.bin")
-  sha256=$(sha256sum < "$stage/image.bin")
-  sha256=${sha256%% *}
 
   if [ -e "$ota_dir/$image" ]; then
     cmp -- "$stage/image.bin" "$ota_dir/$image"
@@ -102,22 +132,14 @@ PY
     --output "$stage/download.bin" "$base_url/$image"
   cmp -- "$stage/image.bin" "$stage/download.bin"
 
-  cat > "$stage/manifest.json" <<EOF
-{
-  "board": "portable",
-  "project": "DevKitC-Portable",
-  "version": "$version",
-  "image": "$image",
-  "size": $size,
-  "sha256": "$sha256"
-}
-EOF
   chmod 0644 -- "$stage/manifest.json"
+  cp -p -- "$stage/manifest.json" "$stage/archive.json"
+  mv -fT -- "$stage/archive.json" "$ota_dir/manifest-$version.json"
   mv -fT -- "$stage/manifest.json" "$ota_dir/manifest.json"
 )
 ```
 
-`curl` 会提示输入 OTA **下载密码**。镜像校验通过后才原子替换清单。同名镜像只有内容相同时才能重复使用。若同版本内容不同，在构建前更新 `PROJECT_VER`，重新构建并上传。服务器上的发布命令照旧执行。
+`curl` 会提示输入 OTA **下载密码**。镜像校验通过后，脚本先发布同版本的 `manifest-<版本>.json`，再原子替换用于检查更新的 `manifest.json`。同名镜像只有内容相同时才能重复使用。若同版本内容不同，在构建前更新 `PROJECT_VER`，重新构建并上传。服务器上的发布命令照旧执行。
 
 发布后，在 Linux 终端检查 HTTPS 返回的清单，确认版本、文件名与 SHA-256 一致。
 
@@ -128,7 +150,7 @@ curl --fail --silent --show-error --user esp32-ota \
 
 ## 3. 安装与排查
 
-- 设备开机后 Wi-Fi 连上 1 分钟内检查一次，之后每 6 小时一次。在手机管理页的「设备 → 固件更新」中检查更新并安装；开启自动更新后，设备会在空闲时自行安装。屏幕「设备与更新」页短按 SW2 也能检查或安装，安装期间显示进度。
+- 设备开机后 Wi-Fi 连上 1 分钟内检查一次，之后每 6 小时一次。在手机管理页的「设备 → 固件更新」中检查更新并安装。发现新版本时，更新说明显示在安装按钮上方。点当前版本可查看该版本的更新说明。开启设置页顶部的「自动更新」后，设备会在空闲时自行安装。屏幕「设备与更新」页短按 SW2 也能检查或安装，安装期间显示进度。
 - 设备重启后再查看版本、运行分区和最近更新结果。新固件要取到一次清单并稳定运行 60 秒才会被确认；10 分钟内未确认会自动重启回滚，回滚过的版本记入 `ota_bad_version`，版本号不变时不再下载。
 - 返回 `401` 时核对设备内的 OTA 账号、密码和 Apache 当前配置；可用 `ota_login` 重新写入，`ota_status` 查看上次检查时间和结果。返回 `404` 时核对清单和镜像路径。校验失败时按实际发布文件重新发布，不要手改大小或摘要。
 - 某版本自动回滚后，修正问题并发布一个新版本号。保持服务器上现用和上一版的镜像，便于复查发布内容。设备无法进入任何有效应用时，使用 USB 恢复。
