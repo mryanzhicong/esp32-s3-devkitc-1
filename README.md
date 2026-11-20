@@ -1,47 +1,39 @@
-# ESP32-S3 设备与语音网关
+# 便携版载板
 
-仓库保存 ESP32-S3 设备的硬件设计、固件和实测资料，以及共用的服务器语音网关。
+2026-11-15 版载板配套 ESP32-S3-DevKitC-1 v1.1，通过共用网关完成语音对话。新版板的装配和上电结果见[整机验收](docs/acceptance.md)。
 
-- [桌面版载板](esp32-s3-devkitc-1-desktop/README.md)提供硬件工程、生产资料、构建和验收入口。
-- [便携版载板](esp32-s3-devkitc-1-portable/README.md)是便携版的资料入口。
-- [语音网关](voice-gateway/README.md)提供服务端配置、部署、HTTP/WS 接口和测试。
+| 用途 | 资料 |
+| --- | --- |
+| 查看或编辑原理图、PCB | [嘉立创 EDA 原生工程](hardware/design/esp32-s3-devkitc-1-portable/esp32-s3-devkitc-1-portable.eprj3) |
+| 投板与采购 | [生产资料与工艺记录](hardware/fabrication/README.md)、[模块和连接件](docs/assembly.md#模块和连接件) |
+| 接线、装配和固定 | [接线与电源](docs/wiring.md)、[装配](docs/assembly.md)、[机械尺寸](docs/mechanical.md)、[引脚表](docs/pinmap.csv) |
+| 配置、编译与烧录 | [便携版固件说明](firmware/README.md)、[手机管理页改版方案](docs/web-ui-redesign.md)、[TFT 界面改版方案](docs/tft-ui-redesign.md) |
+| 上电、联调和验证 | [首次上电](docs/bring-up.md)、[整机验收](docs/acceptance.md) |
+| 部署语音服务 | [共用网关](https://github.com/mryanzhicong/esp32-s3-devkitc-1/blob/913ce9d59432a196deeb07ab2ca2c8eb962f0be6/voice-gateway/README.md) |
 
-## 成品实拍
+便携版固件已按本版引脚、240 × 240 TFT 和两个独立按键配置。屏幕方向、按键和音频还需实物验收。
 
-![桌面版装配运行实拍](esp32-s3-devkitc-1-desktop/docs/images/assembly_v1.0_front.jpg)
+根目录的 `firmware/`、`hardware/`、`simulator/` 和 `docs/` 分别存放固件、硬件、屏幕模拟器及项目资料。开发计划见[路线图](docs/roadmap/README.md)，桌面版和共用网关见[拆分前备份](https://github.com/mryanzhicong/esp32-s3-devkitc-1/tree/backup/pre-portable-restructure)。
 
-## PCB 预览
+## 硬件概览
 
-| 板型 | 顶面 | 底面 |
-| --- | --- | --- |
-| 桌面版 | ![桌面版 PCB 顶面](esp32-s3-devkitc-1-desktop/docs/images/pcb_v1.0_top.png) | ![桌面版 PCB 底面](esp32-s3-devkitc-1-desktop/docs/images/pcb_v1.0_bottom.png) |
-| 便携版 | ![便携版 PCB 顶面](esp32-s3-devkitc-1-portable/docs/images/top.png) | ![便携版 PCB 底面](esp32-s3-devkitc-1-portable/docs/images/bottom.png) |
+| 项目 | 配置 |
+| --- | --- |
+| 主控开发板 | ESP32-S3-DevKitC-1 v1.1，计划使用 N32R16V |
+| 载板布局 | 开发板天线外伸，屏幕、传感器、麦克风和按键装在底面，功放装在顶面 |
+| 主控接口 | 两排 1×22，针距 2.54 mm，中心距 22.86 mm，两侧各一排扩展 |
+| 显示与输入 | 1.54 英寸 SPI TFT、两个常开按键 |
+| 传感器与音频 | SHT41、DS3231、INMP441 录音、MAX98357A 播放 |
+| 供电 | 开发板 USB 供电，外设使用 3V3，功放使用 5V |
 
-## 目录结构
+板框、钻孔及制板参数见[生产记录](hardware/fabrication/README.md#pcb-工艺记录)，装配尺寸见[机械尺寸](docs/mechanical.md)。
 
-```text
-.
-├── esp32-s3-devkitc-1-desktop/
-│   ├── README.md      # 桌面版说明
-│   ├── hardware/      # EDA 工程与生产资料
-│   ├── firmware/      # ESP-IDF 工程
-│   └── docs/          # 接线、装配、联调、验收和图片
-├── esp32-s3-devkitc-1-portable/
-│   ├── README.md      # 便携版说明
-│   ├── hardware/      # EDA 工程与生产资料
-│   ├── firmware/      # ESP-IDF 工程
-│   └── docs/          # 接线、装配、联调、验收和图片
-└── voice-gateway/     # 共用语音网关
-```
+## PCB 渲染图
 
-## 文档维护
+![便携版 PCB 顶面](docs/images/top.png)
 
-- 每段围绕一个主题。配置、操作步骤、工作原理、限制和验收分别组织，不把无关解释接在同一段中。
-- 连续操作使用有序步骤，并列配置或指标使用列表、表格。通过空行分段，不仅在 Markdown 源码中换行。
-- 同一项详细说明只在主要归属位置维护，其他文档使用链接引用；概览只保留理解系统所需的摘要。
-- 硬件图片集中放在所属板的 `docs/images/`，各文档复用同一文件。
-- 生产资料直接存入所属板的 `hardware/fabrication/`，过往投板资料通过 Git 提交追溯。
-- 移动或重命名文档时，同时更新目录树、导航、相对链接、图片路径和 `AGENTS.md` 中的引用。
-- 修改接口时，同步检查网关说明、固件实现和测试，不维护只有跳转内容的独立协议页。
-- 验收记录区分版本、历史结果和待复测项；编译通过、在线测试和板上验证分别记录。
-- 文档修改检查内容、链接与图片引用；代码或硬件行为变化再按对应模块要求验证。
+![便携版 PCB 底面](docs/images/bottom.png)
+
+## 硬件文件维护
+
+嘉立创 EDA 的 `.eprj3` 工程索引与同目录的 `sch/`、`pcb/`、`panel/` 一起保存。生产资料归入 `hardware/fabrication/`，过往交付件通过 Git 提交追溯。

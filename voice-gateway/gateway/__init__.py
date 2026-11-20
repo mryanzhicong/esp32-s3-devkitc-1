@@ -1,1 +1,0 @@
-"""Single-mode voice gateway."""

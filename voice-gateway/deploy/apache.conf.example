@@ -1,8 +1,0 @@
-# Replace the existing ProxyPass rules INSIDE the current TLS VirtualHost.
-# Keep its ServerName, certificates and logging settings.
-ProxyRequests Off
-LimitRequestBody 3145728
-ProxyPass        /ws/       ws://127.0.0.1:8766/ws/ timeout=240
-ProxyPassReverse /ws/       ws://127.0.0.1:8766/ws/
-ProxyPass        /          http://127.0.0.1:8766/ connectiontimeout=5 timeout=240
-ProxyPassReverse /          http://127.0.0.1:8766/
