@@ -46,10 +46,20 @@ def main():
             [sys.executable, str(parttool), "--quiet", "--port", args.port,
              "get_partition_info", "--partition-name", "font", "--info", "offset", "size"],
             text=True,
-        ).split()
-        expected = [f"{address:#x}", f"{capacity:#x}"]
-        if actual != expected:
-            parser.error("the device has a different partition table; run idf.py flash first")
+        )
+        # ESP-IDF 6.1 can print esptool logs even with --quiet. The
+        # requested offset and size are emitted on the final line.
+        lines = actual.strip().splitlines()
+        fields = lines[-1].split() if lines else []
+        try:
+            device_address, device_capacity = (int(field, 0) for field in fields)
+        except ValueError:
+            parser.error("could not read the device font partition offset and size; check the partition table")
+        if (device_address, device_capacity) != (address, capacity):
+            parser.error(
+                f"device font partition is {device_address:#x}/{device_capacity:#x}, "
+                f"expected {address:#x}/{capacity:#x}; run idf.py flash first"
+            )
         subprocess.run(
             [sys.executable, "-m", "esptool", "--chip", "esp32s3", "--port", args.port,
              "write-flash", hex(address), str(args.output)],
