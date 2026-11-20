@@ -3,7 +3,7 @@
 目标板为 ESP32-S3-DevKitC-1 v1.1（N32R16V），配套 2026-11-15 版载板。使用 ESP-IDF 6.1，引脚以[接线与电源](../docs/wiring.md)为准。
 
 1. 复制 `config.h.example` 为 `config.h`，填写 `HTTP_URL`（HTTPS）、`WS_URL`（WSS）和共用的 `DEVICE_TOKEN`。旧配置请把 `URL` 按协议移到对应字段。默认选 WSS，刷入后可在「设备设置 → 声音与语音 → AI 网关协议」切换，成功后立即生效并保存。只配置 HTTPS 时，在管理页选择 HTTP。
-2. 从仓库根目录进入 `firmware/`，运行 `idf.py build`。首次升级 TFT 界面时，用 `idf.py -p COM端口 flash` 烧录分区表和应用，再用 `python fonts/flash_font.py --port COM端口` 单独烧录字体。可以用 `idf.py -p COM端口 monitor --no-reset` 查看日志。
+2. 从仓库根目录进入 `firmware/`，运行 `idf.py build`。首次烧录或升级 TFT 界面时，按[字体烧录流程](fonts/README.md#烧录字体)依次写入应用、分区表和字体。可以用 `idf.py -p COM端口 monitor --no-reset` 查看日志。
 3. 扫描连接页二维码加入 `ESP32-Portable`，打开设备管理页，默认地址为 `http://10.10.10.10`。热点密码默认每次开机随机生成。网页「设备热点」可修改地址和设置固定密码或恢复随机密码，保存后重启生效。
 4. 在网页选择上游 Wi-Fi 并连接。设备保留热点，同时通过路由器访问网关。网页可查看设备状态、调整背光超时、音量和其他设置。
 
@@ -13,13 +13,13 @@
 - **SW2（GPIO5）**可从任一常驻页面长按录音、松开发送。短按打断上传、思考或播放，在完成页翻阅字幕，或在空闲时回看上一轮回复。
 - 空闲熄屏前 5 秒将背光降至最多 20%。变暗或熄屏后首次按任意键只恢复屏幕。开发板的 BOOT 保留用于进入下载模式。
 
-显示按 ST7789、240 × 240、RGB565 配置，LVGL 使用两块 240 × 40 内部 DMA 缓冲做局部刷新。通过网页设置可旋转 180°。当前 40 MHz SPI 为待实板验证的参数，出现花屏或错色时可在[板级配置](main/board/board_config.h)把 `DISPLAY_SPI_HZ` 改回 `13333333` 并重新构建。字体缺失或加载失败时自动使用原 ASCII 界面。
+显示按 ST7789、240 × 240、RGB565 配置，LVGL 使用两块 240 × 40 内部 DMA 缓冲做局部刷新。通过网页设置可旋转 180°。当前 40 MHz SPI 为待实板验证的参数，出现花屏或错色时可在[板级配置](main/board/board_config.h)把 `DISPLAY_SPI_HZ` 改回 `13333333` 并重新构建。字体缺失或加载失败时，TFT 会显示烧录字体的提示。
 
-新界面启动后，串口日志会周期性输出 `Stack low watermark (bytes)`。连续显示中文、翻页并进行语音对话后，用 `main` 和 `LVGL` 两个最低值评估 20,000 字节栈的余量。
+新界面启动后，串口日志会周期性输出 `Stack low watermark (bytes)`。连续显示中文、翻页并进行语音对话后，分别用 `main` 和 `LVGL` 的最低值评估主任务 20,000 字节和 LVGL 任务 28 KiB 栈的余量。
 
 默认使用双核 240 MHz、性能优化编译，以及 32 MB 八线 Flash 和 16 MB 八线 PSRAM。Flash 和 PSRAM 均使用 80 MHz DDR。
 
-Flash 的 `font` 分区为 10 MiB，保存原版 TTF 和许可全文。剩余 `storage` FAT 分区约 13.94 MiB，当前固件未挂载。只更新应用时可用 `idf.py -p COM端口 app-flash`，字体继续留在原分区。
+Flash 的 `font` 分区为 10 MiB，保存原版 TTF 和许可全文。剩余 `storage` FAT 分区约 13.94 MiB，当前固件未挂载。只更新应用时可用 `idf.py -p COM端口 app-flash`，字体继续留在原分区。若屏幕显示「TFT font unavailable」，请烧录字体后重启。
 
 ## 手机管理页
 

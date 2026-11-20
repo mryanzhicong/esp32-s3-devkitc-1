@@ -2,7 +2,60 @@
 
 TFT 界面改版使用的字体，用法见 [TFT 界面改版方案](../../docs/tft-ui-redesign.md)。原始字体和协议全文单独烧录到 `font` 分区。
 
-在固件目录运行 `python fonts/flash_font.py` 生成字体镜像。用 ESP-IDF 环境执行 `idf.py -p COMx flash` 写入新分区表和应用后，再运行 `python fonts/flash_font.py --port COMx` 烧录字体。脚本从分区表读取起始地址，当前为 `0x810000`，并核对原版字体的 SHA-256。之后仅更新应用时可以使用 `idf.py -p COMx app-flash`。
+## 烧录字体
+
+### 1. 连接设备并加载 ESP-IDF
+
+用 USB 数据线连接开发板，确认串口号。如果串口监视器正在运行，先用 `Ctrl+]` 退出。以下步骤都在同一个 PowerShell 窗口执行，以 `COM6` 为例。
+
+```powershell
+Set-Location 'C:/Users/YM201/Desktop/codex/esp32-s3-devkitc-1/firmware'
+. 'C:/Espressif/tools/Microsoft.v6.1.PowerShell_profile.ps1'
+$port = 'COM6'
+idf.py --version
+```
+
+将工程路径、ESP-IDF 环境脚本路径和串口号替换成本机实际值。已打开 ESP-IDF PowerShell 时可以跳过加载环境脚本这一行。
+
+### 2. 首次升级时先烧录应用和分区表
+
+新板首次烧录，或旧固件的分区表没有 `font` 分区时，依次执行以下命令。编译成功后再执行第二条。
+
+```powershell
+idf.py build
+idf.py -p $port flash
+```
+
+板上已经运行带 `font` 分区的新版固件、TFT 只提示缺少字体时，直接进入第 3 步。
+
+### 3. 生成并烧录字体
+
+```powershell
+$env:ESPTOOL_BAUD = '460800'
+python fonts/flash_font.py --port $port
+```
+
+脚本会校验原版字体的 SHA-256，生成 `build/tft-font.bin`，核对板上的字体分区地址和大小，再写入 `0x810000`。这个命令会自动生成镜像。只想生成文件时，运行不带 `--port` 的 `python fonts/flash_font.py`。
+
+波特率设置对当前 PowerShell 会话生效。镜像约 8.26 MB，压缩后仍需传输约 5.59 MB。默认 `115200` 的一次实测耗时约 8 分 19 秒。若 `460800` 写入不稳定，可改回 `115200` 再执行。
+
+### 4. 确认烧录完成
+
+1. 等待 esptool 显示 `Hash of data verified`。随后设备会自动重启。
+2. 确认 TFT 能进入新版界面。需要查看启动日志时，运行 `idf.py -p $port monitor`，新版界面初始化成功后会记录 `LVGL RGB565`。
+
+如果报 `--port requires an active ESP-IDF environment`，回到第 1 步加载环境。如果脚本提示板上的字体分区地址或大小不同，先执行第 2 步，再烧录字体。
+
+### 日常更新 TFT 界面
+
+板上已烧好字体，且分区表和字体文件都没改时，只更新应用：
+
+```powershell
+idf.py build
+idf.py -p $port app-flash
+```
+
+`app-flash` 会保留板上的字体。
 
 ## HarmonyOS_Sans_SC_Medium.ttf
 
