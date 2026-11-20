@@ -138,9 +138,14 @@ const char *VoiceAssistant::prepareProtocol(uint8_t protocol) {
   if (candidate == mode && transportReady) return "当前已使用该协议";
   if (!beginTransport(candidate)) return "网关初始化失败";
   if (candidate == Mode::Http) {
+    // Keep the old transport available for rollback, but release its TLS
+    // connection before allocating the HTTPS connection.
+    const bool pauseWebSocket = mode == Mode::WebSocket && transportReady;
+    if (pauseWebSocket) VoiceWs::setNetworkConnected(false);
     httpProbe.store(SwitchState::Pending);
     if (xTaskCreate(probeHttp, "gateway-check", 6144, nullptr, 2, nullptr) != pdPASS) {
       VoiceHttp::end();
+      if (pauseWebSocket) VoiceWs::setNetworkConnected(networkConnected);
       return "无法启动网关验证";
     }
   }
@@ -170,14 +175,16 @@ void VoiceAssistant::finishProtocol(bool commit) {
     VoiceWs::end();
   } else {
     VoiceHttp::end();
+    if (mode == Mode::WebSocket && transportReady) VoiceWs::setNetworkConnected(networkConnected);
   }
   switching = false;
 }
 void VoiceAssistant::setNetworkConnected(bool connected) {
   if (networkConnected == connected) return;
   networkConnected = connected;
-  if ((transportReady && mode == Mode::WebSocket) || (switching && candidate == Mode::WebSocket))
-    VoiceWs::setNetworkConnected(connected);
+  const bool useWebSocket = switching ? candidate == Mode::WebSocket
+                                       : mode == Mode::WebSocket && transportReady;
+  if (useWebSocket) VoiceWs::setNetworkConnected(connected);
 }
 void VoiceAssistant::start(bool connected) {
   if (switching || !transportReady || busy()) return;
