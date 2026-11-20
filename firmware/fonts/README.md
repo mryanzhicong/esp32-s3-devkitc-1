@@ -1,6 +1,6 @@
 # 屏幕字体
 
-TFT 界面改版使用的字体，用法见 [TFT 界面改版方案](../../docs/ui/tft-ui-redesign.md)。原始字体和协议全文单独烧录到 `font` 分区。
+TFT 界面改版使用的字体，用法见 [TFT 界面改版方案](../../docs/00-ui/tft-ui-redesign.md)。原始字体和协议全文单独烧录到 `font` 分区。
 
 ## 烧录字体
 
