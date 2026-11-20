@@ -1,6 +1,7 @@
 #include "diagnostics/logging.h"
 #include "display/screen.h"
 #include "display/tft_fonts.h"
+#include "display/theme.h"
 #include "board/board_config.h"
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
@@ -9,26 +10,17 @@
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_vendor.h"
-#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_lvgl_port.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include <algorithm>
-#include <stdio.h>
 #include <optional>
-// ---------- TFT 驱动与整屏画布 ----------
 namespace {
-constexpr int kStripRows = 16;
 constexpr int kDmaRows = 40;
-GFXcanvas16 frame(AppSettings::DISPLAY_WIDTH, AppSettings::DISPLAY_HEIGHT);
 esp_lcd_panel_io_handle_t io = nullptr;
 esp_lcd_panel_handle_t panel = nullptr;
 bool busReady = false;
-bool faulted = false;
-SemaphoreHandle_t transferDone = nullptr;
-uint16_t *strip = nullptr;
 bool initialized = false;
 bool rotated = false;
 bool dimmed = false;
@@ -49,58 +41,65 @@ esp_err_t setPanelRotation(bool rotated180) {
   return esp_lcd_panel_set_gap(panel, 0, mirrored ? AppSettings::DISPLAY_MIRRORED_Y_GAP : 0);
 }
 
-bool IRAM_ATTR onColorDone(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *ctx) {
-  BaseType_t wake = pdFALSE;
-  xSemaphoreGiveFromISR(static_cast<SemaphoreHandle_t>(ctx), &wake);
-  return wake == pdTRUE;
+void showFontNotice(lv_display_t *display) {
+  auto *screen = lv_display_get_screen_active(display);
+  lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_style_bg_color(screen, lv_color_hex(UiTheme::Background), 0);
+  lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+
+  auto *message = lv_label_create(screen);
+  lv_obj_set_width(message, lv_pct(90));
+  lv_obj_set_style_text_font(message, LV_FONT_DEFAULT, 0);
+  lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_color(message, lv_color_hex(UiTheme::Warning), 0);
+  lv_obj_set_style_text_line_space(message, 5, 0);
+  lv_label_set_text(message, "TFT font unavailable\n\nFlash the font partition\nand restart the device.");
+  lv_obj_center(message);
 }
 
 bool startTftUi() {
-  if (!TftFonts::available()) return false;
   lvgl_port_cfg_t portConfig = ESP_LVGL_PORT_INIT_CONFIG();
   // FreeType's gray rasterizer can allocate a 16 KiB buffer on the caller's stack.
-  portConfig.task_stack = 20000;
+  portConfig.task_stack = 28 * 1024;
   portConfig.task_stack_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
   if (lvgl_port_init(&portConfig) != ESP_OK) return false;
   if (lvgl_port_lock(0)) {
-    if (TftFonts::load(uiFonts)) {
-      lvgl_port_display_cfg_t config{};
-      config.io_handle = io;
-      config.panel_handle = panel;
-      config.buffer_size = AppSettings::DISPLAY_WIDTH * kDmaRows;
-      config.double_buffer = true;
-      config.hres = AppSettings::DISPLAY_WIDTH;
-      config.vres = AppSettings::DISPLAY_HEIGHT;
-      config.rotation.mirror_x = !rotated;
-      config.rotation.mirror_y = !rotated;
-      config.color_format = LV_COLOR_FORMAT_RGB565;
-      config.flags.buff_dma = true;
-      config.flags.swap_bytes = true;
-      uiDisplay = lvgl_port_add_disp(&config);
-      if (uiDisplay) {
-        ui.emplace(uiFonts);
-        TftFonts::warmClock(uiFonts.time);
-      } else {
-        TftFonts::release(uiFonts);
-      }
+    const bool fontsLoaded = TftFonts::load(uiFonts);
+    lvgl_port_display_cfg_t config{};
+    config.io_handle = io;
+    config.panel_handle = panel;
+    config.buffer_size = AppSettings::DISPLAY_WIDTH * kDmaRows;
+    config.double_buffer = true;
+    config.hres = AppSettings::DISPLAY_WIDTH;
+    config.vres = AppSettings::DISPLAY_HEIGHT;
+    config.rotation.mirror_x = !rotated;
+    config.rotation.mirror_y = !rotated;
+    config.color_format = LV_COLOR_FORMAT_RGB565;
+    config.flags.buff_dma = true;
+    config.flags.swap_bytes = true;
+    uiDisplay = lvgl_port_add_disp(&config);
+    if (!uiDisplay) {
+      if (fontsLoaded) TftFonts::release(uiFonts);
+    } else if (fontsLoaded) {
+      ui.emplace(uiFonts);
+    } else {
+      ESP_LOGW(LogTags::Display, "TFT font unavailable; flash the font partition and restart");
+      showFontNotice(uiDisplay);
     }
     lvgl_port_unlock();
   }
-  if (!ui) lvgl_port_deinit();
-  return ui.has_value();
+  if (!uiDisplay) lvgl_port_deinit();
+  return uiDisplay != nullptr;
 }
 }
 
 bool DisplayDriver::begin() {
-  if (initialized) return !faulted;
+  if (initialized) return true;
   const auto failed = []() {
     ledc_stop(kBacklightSpeed, kBacklightChannel, 0);
     if (panel) { esp_lcd_panel_del(panel); panel = nullptr; }
     if (io) { esp_lcd_panel_io_del(io); io = nullptr; }
     if (busReady) { spi_bus_free(SPI2_HOST); busReady = false; }
-    heap_caps_free(strip); strip = nullptr;
-    if (transferDone) { vSemaphoreDelete(transferDone); transferDone = nullptr; }
-    frame.release();
     return false;
   };
   ledc_timer_config_t backlightTimer{};
@@ -148,35 +147,21 @@ bool DisplayDriver::begin() {
       setPanelRotation(rotated) != ESP_OK ||
       esp_lcd_panel_invert_color(panel, true) != ESP_OK ||
       esp_lcd_panel_disp_on_off(panel, true) != ESP_OK) return failed();
-  if (startTftUi()) {
-    initialized = true;
-    setAwake(true);
+  if (!startTftUi()) {
+    ESP_LOGE(LogTags::Display, "LVGL initialization failed");
+    return failed();
+  }
+  initialized = true;
+  setAwake(true);
+  if (ui) {
     ESP_LOGI(LogTags::Display, "LVGL RGB565: %lu Hz, two %u-byte DMA buffers",
              static_cast<unsigned long>(AppSettings::DISPLAY_SPI_HZ),
              static_cast<unsigned>(AppSettings::DISPLAY_WIDTH * kDmaRows * sizeof(uint16_t)));
-    return true;
   }
-  ESP_LOGW(LogTags::Display, "LVGL or TFT font unavailable; using ASCII display");
-  transferDone = xSemaphoreCreateBinary();
-  strip = static_cast<uint16_t *>(heap_caps_malloc(
-      AppSettings::DISPLAY_WIDTH * kStripRows * sizeof(uint16_t),
-      MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  esp_lcd_panel_io_callbacks_t callbacks{};
-  callbacks.on_color_trans_done = onColorDone;
-  if (!transferDone || !strip || !frame.allocate() ||
-      esp_lcd_panel_io_register_event_callbacks(io, &callbacks, transferDone) != ESP_OK) return failed();
-  initialized = true;
-  frame.fillScreen(0);
-  present();
-  frame.setTextWrap(false);
-  setAwake(true);
-  ESP_LOGD(LogTags::Display, "Canvas %u bytes; internal largest=%u",
-         AppSettings::DISPLAY_WIDTH * AppSettings::DISPLAY_HEIGHT * 2,
-         static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
-  return !faulted;
+  return true;
 }
 
-bool DisplayDriver::ready() { return initialized && !faulted; }
+bool DisplayDriver::ready() { return initialized; }
 void DisplayDriver::setAwake(bool awake) {
   backlightOn = awake && ready();
   const uint32_t brightness = dimmed ? std::min<uint8_t>(screenBrightness, 20) : screenBrightness;
@@ -200,16 +185,15 @@ void DisplayDriver::setDimmed(bool value) {
 bool DisplayDriver::setRotation(bool rotated180) {
   if (!ready()) return false;
   if (rotated == rotated180) return true;
-  if (ui && !lvgl_port_lock(100)) return false;
+  if (!lvgl_port_lock(100)) return false;
   const bool applied = setPanelRotation(rotated180) == ESP_OK;
-  if (applied) rotated = rotated180;
-  if (ui) {
-    if (applied) lv_obj_invalidate(lv_display_get_screen_active(uiDisplay));
-    lvgl_port_unlock();
+  if (applied) {
+    rotated = rotated180;
+    lv_obj_invalidate(lv_display_get_screen_active(uiDisplay));
   }
+  lvgl_port_unlock();
   return applied;
 }
-GFXcanvas16 &DisplayDriver::canvas() { return frame; }
 bool DisplayDriver::hasTftUi() { return ui.has_value(); }
 void DisplayDriver::logStackWatermarks() {
   if (!ui) return;
@@ -223,22 +207,3 @@ TftUi::View *DisplayDriver::lockTftUi() {
   return ui && lvgl_port_lock(20) ? &*ui : nullptr;
 }
 void DisplayDriver::unlockTftUi() { lvgl_port_unlock(); }
-void DisplayDriver::present() {
-  if (!ready()) return;
-  constexpr uint16_t height = AppSettings::DISPLAY_HEIGHT;
-  for (uint16_t first = 0; first < height; first += kStripRows) {
-    const uint16_t rows = std::min<uint16_t>(kStripRows, height - first);
-    const uint16_t *source = frame.getBuffer() + size_t(first) * AppSettings::DISPLAY_WIDTH;
-    for (size_t i = 0; i < size_t(rows) * AppSettings::DISPLAY_WIDTH; ++i)
-      strip[i] = __builtin_bswap16(source[i]);  // RGB565 high byte first on SPI.
-    if (esp_lcd_panel_draw_bitmap(panel, 0, first, AppSettings::DISPLAY_WIDTH,
-                                   first + rows, strip) != ESP_OK ||
-        xSemaphoreTake(transferDone, pdMS_TO_TICKS(1000)) != pdTRUE) {
-      // Keep DMA storage alive if a transfer is still in flight. Disabling
-      // rendering lets networking and controls continue until a restart.
-      faulted = true;
-      ESP_LOGE(LogTags::Display, "Transfer failed; rendering disabled");
-      return;
-    }
-  }
-}

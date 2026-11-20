@@ -8,8 +8,4 @@ constexpr uint32_t Normal = 0x69E69D;
 constexpr uint32_t Warning = 0xFFA684;
 constexpr uint32_t Text = 0xE6F4F6;
 constexpr uint32_t Secondary = 0x8FB3BB;
-
-constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
-  return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
-}
 }

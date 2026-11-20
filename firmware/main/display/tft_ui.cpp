@@ -173,7 +173,7 @@ void View::statusBar(Status status) {
 void View::clock(const char *time, const char *date, const Reading &reading, Status status) {
   if (page_ != Page::Clock) {
     start(Page::Clock);
-    time_ = label(screen_, 12, 53, 216, fonts_.time, Text, time);
+    time_ = label(screen_, 12, 63, 216, fonts_.time, Text, time);
     date_ = label(screen_, 12, 137, 216, fonts_.subtitle, Secondary, date);
     box(screen_, 12, 177, 216, 1, Track);
     temperature_ = label(screen_, 12, 193, 108, fonts_.title, Accent, "");

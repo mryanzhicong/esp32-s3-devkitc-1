@@ -19,7 +19,7 @@ endif()
 idf_component_register(
     SRCS "app_main.cpp"
          "app/controller.cpp" "app/settings.cpp"
-         "display/screen.cpp" "display/canvas.cpp" "display/voice_page.cpp"
+         "display/screen.cpp"
          "display/tft_ui.cpp" "display/tft_fonts.cpp"
          "devices/sht41.cpp" "devices/rgb_light.cpp"
          "devices/i2c_bus.cpp" "devices/ds3231.cpp"

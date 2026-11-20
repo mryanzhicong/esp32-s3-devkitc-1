@@ -1,4 +1,5 @@
 #include "display/tft_fonts.h"
+#include "diagnostics/logging.h"
 #include "esp_partition.h"
 #include <algorithm>
 #include <cstring>
@@ -7,12 +8,13 @@ namespace {
 constexpr uint32_t FontBytes = 8227312;
 constexpr uint32_t ImageBytes = 8260080;
 constexpr char FileName[] = "HarmonyOS_Sans_SC_Medium.ttf";
-const esp_partition_t *partition = nullptr;
+const uint8_t *mappedFont = nullptr;
+esp_partition_mmap_handle_t fontMapping = 0;
 lv_fs_drv_t driver;
 
 void *open(lv_fs_drv_t *, const char *path, lv_fs_mode_t mode) {
   if (*path == '/') ++path;
-  if (mode != LV_FS_MODE_RD || std::strcmp(path, FileName)) return nullptr;
+  if (!mappedFont || mode != LV_FS_MODE_RD || std::strcmp(path, FileName)) return nullptr;
   return lv_malloc_zeroed(sizeof(uint32_t));
 }
 
@@ -25,7 +27,7 @@ lv_fs_res_t read(lv_fs_drv_t *, void *file, void *buffer, uint32_t count, uint32
   auto &offset = *static_cast<uint32_t *>(file);
   *actual = 0;
   const auto size = std::min(count, FontBytes - offset);
-  if (size && esp_partition_read(partition, offset, buffer, size) != ESP_OK) return LV_FS_RES_FS_ERR;
+  if (size) std::memcpy(buffer, mappedFont + offset, size);
   offset += size;
   *actual = size;
   return LV_FS_RES_OK;
@@ -47,11 +49,6 @@ lv_fs_res_t tell(lv_fs_drv_t *, void *file, uint32_t *position) {
 }
 }
 
-bool TftFonts::available() {
-  partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, PartitionSubtype, "font");
-  return imageBytes(partition) != 0;
-}
-
 uint32_t TftFonts::imageBytes(const esp_partition_t *candidate) {
   const uint8_t signature[] = {0, 1, 0, 0};
   constexpr char LicenseMarker[] = "License Notice";
@@ -66,9 +63,22 @@ uint32_t TftFonts::imageBytes(const esp_partition_t *candidate) {
 }
 
 bool TftFonts::load(TftUi::Fonts &fonts) {
+  const auto *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, PartitionSubtype, "font");
+  if (!imageBytes(partition)) return false;
+
+  // Font reads during rendering go through the mapped Flash cache instead
+  // of issuing SPI Flash operations that may allocate internal bounce buffers.
+  const void *mapping = nullptr;
+  const esp_err_t error = esp_partition_mmap(partition, 0, FontBytes, ESP_PARTITION_MMAP_DATA,
+                                             &mapping, &fontMapping);
+  if (error != ESP_OK) {
+    ESP_LOGE(LogTags::Display, "TFT font mapping failed: %s", esp_err_to_name(error));
+    return false;
+  }
+  mappedFont = static_cast<const uint8_t *>(mapping);
+
   lv_fs_drv_init(&driver);
   driver.letter = 'F';
-  driver.cache_size = 4096;
   driver.open_cb = open;
   driver.close_cb = close;
   driver.read_cb = read;
@@ -80,7 +90,7 @@ bool TftFonts::load(TftUi::Fonts &fonts) {
                                    LV_FREETYPE_FONT_RENDER_MODE_BITMAP, size,
                                    LV_FREETYPE_FONT_STYLE_NORMAL);
   };
-  fonts = {font(16), font(20), font(24), font(72)};
+  fonts = {font(16), font(20), font(24), font(52)};
   if (fonts.body && fonts.subtitle && fonts.title && fonts.time) return true;
   release(fonts);
   return false;
@@ -92,14 +102,8 @@ void TftFonts::release(TftUi::Fonts &fonts) {
     if (font) lv_freetype_font_delete(const_cast<lv_font_t *>(font));
   }
   fonts = {};
-}
-
-void TftFonts::warmClock(const lv_font_t *font) {
-  for (const char digit : "0123456789:") {
-    lv_font_glyph_dsc_t glyph{};
-    if (digit && lv_font_get_glyph_dsc(font, &glyph, digit, 0)) {
-      lv_font_get_glyph_bitmap(&glyph, nullptr);
-      lv_font_glyph_release_draw_data(&glyph);
-    }
+  if (mappedFont) {
+    esp_partition_munmap(fontMapping);
+    mappedFont = nullptr;
   }
 }

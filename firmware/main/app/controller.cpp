@@ -1,4 +1,3 @@
-#include "diagnostics/logging.h"
 #include "app/controller.h"
 #include "app/button.h"
 #include "app/power.h"
@@ -10,7 +9,6 @@
 #include "devices/sht41.h"
 #include "display/screen.h"
 #include "display/theme.h"
-#include "display/voice_page.h"
 #include "network/control.h"
 #include "network/network.h"
 #include "network/wifi.h"
@@ -19,7 +17,6 @@
 #include "voice/captions.h"
 #include "driver/gpio.h"
 #include "esp_heap_caps.h"
-#include "qrcode.h"
 #include <algorithm>
 #include <math.h>
 #include <stdio.h>
@@ -125,7 +122,7 @@ void input(uint32_t now, const VoiceStatus &voice) {
     VoiceAssistant::finish();
   } else if (event == Event::ClickReleased) {
     if (reviewing) {
-      advanceReply = true;
+      advanceReply = DisplayDriver::hasTftUi();
     } else if (voice.stage != VoiceStage::Cancelling && VoiceAssistant::cancel()) {
       if (voice.stage == VoiceStage::Playing) {
         reviewReply(now, true);
@@ -137,20 +134,6 @@ void input(uint32_t now, const VoiceStatus &voice) {
     }
     redraw = true;
   }
-}
-
-constexpr int qrArea = 120;
-constexpr int maxQrSize = 49;
-uint8_t qrModules[maxQrSize][maxQrSize];
-int qrSize = 0;
-
-void cacheQr(esp_qrcode_handle_t code) {
-  const int size = esp_qrcode_get_size(code);
-  if (size <= 0 || size > maxQrSize) return;
-  qrSize = size;
-  for (int y = 0; y < qrSize; ++y)
-    for (int x = 0; x < qrSize; ++x)
-      qrModules[y][x] = esp_qrcode_get_module(code, x, y);
 }
 
 void hotspotPayload(char *payload, size_t size) {
@@ -168,129 +151,6 @@ void hotspotPayload(char *payload, size_t size) {
 
 constexpr size_t QrPayloadSize = sizeof("WIFI:T:WPA;S:;P:;;") +
                                  sizeof(WifiManager::HOTSPOT_NAME) - 1 + 2 * 63;
-
-void drawHotspotQr(GFXcanvas16 &canvas) {
-  static char previous[64] = {};
-  static uint32_t lastAttempt = 0;
-  const char *password = WifiManager::hotspotPassword();
-  if (strcmp(password, previous)) {
-    qrSize = 0;
-    snprintf(previous, sizeof(previous), "%s", password);
-    lastAttempt = uptime_ms() - 5000;
-  }
-  if (*password && !qrSize && uptime_ms() - lastAttempt >= 5000) {
-    lastAttempt = uptime_ms();
-    char payload[QrPayloadSize];
-    hotspotPayload(payload, sizeof payload);
-    esp_qrcode_config_t config{cacheQr, 8, ESP_QRCODE_ECC_LOW};
-    if (esp_qrcode_generate(&config, payload) != ESP_OK || !qrSize)
-      ESP_LOGW(LogTags::Display, "Hotspot QR generation failed");
-  }
-  if (!qrSize) return;
-  const int scale = qrArea / (qrSize + 8);
-  const int size = (qrSize + 8) * scale;
-  const int left = (AppSettings::DISPLAY_WIDTH - size) / 2;
-  const int top = 114 + (qrArea - size) / 2;
-  canvas.fillRect(left, top, size, size, 0xffff);
-  for (int y = 0; y < qrSize; ++y)
-    for (int x = 0; x < qrSize; ++x)
-      if (qrModules[y][x])
-        canvas.fillRect(left + (x + 4) * scale, top + (y + 4) * scale, scale, scale, 0);
-}
-
-void drawWifiStatus(GFXcanvas16 &canvas) {
-  const auto wifi = NetworkServices::wifi();
-  constexpr int speedCenterX = AppSettings::DISPLAY_WIDTH - 51;
-  constexpr int iconX = AppSettings::DISPLAY_WIDTH - 18, iconY = 13;
-  constexpr uint16_t active = UiTheme::rgb(223, 239, 241);
-  constexpr uint16_t inactive = UiTheme::rgb(76, 101, 108);
-  char speed[16] = "--";
-  const bool megabytes = wifi.bytesPerSecond >= 1024UL * 1024;
-  if (wifi.speedAvailable) {
-    const unsigned divisor = megabytes ? 1024UL * 1024 : 1024;
-    const unsigned tenths = static_cast<uint64_t>(wifi.bytesPerSecond) * 10 / divisor;
-    snprintf(speed, sizeof(speed), "%u.%u", tenths / 10, tenths % 10);
-  }
-  canvas.setTextSize(1);
-  canvas.setTextColor(active);
-  canvas.setCursor(speedCenterX - static_cast<int>(strlen(speed)) * 3, 2);
-  canvas.print(speed);
-  canvas.setCursor(speedCenterX - 9, 10);
-  canvas.print(megabytes ? "M/s" : "K/s");
-
-  canvas.drawPixel(iconX, iconY, wifi.signalBars >= 1 ? active : inactive);
-  constexpr int radii[]{3, 6, 9};
-  for (int i = 0; i < 3; ++i) {
-    const uint16_t color = wifi.signalBars >= i + 2 ? active : inactive;
-    for (float angle = 210.0f; angle <= 330.0f; angle += 0.7f) {
-      const float radians = angle * (3.14159265f / 180.0f);
-      canvas.drawPixel(iconX + lroundf(cosf(radians) * radii[i]),
-                       iconY + lroundf(sinf(radians) * radii[i]), color);
-    }
-  }
-  if (!wifi.connected) canvas.drawLine(iconX - 8, iconY - 9, iconX + 8, iconY + 1, active);
-}
-
-void drawIndoorScale(GFXcanvas16 &canvas, int top, const char *title, const char *value,
-                     bool valid, float fraction, uint16_t accent, int minimum, int majorStep) {
-  constexpr int left = 14, width = AppSettings::DISPLAY_WIDTH - 2 * left;
-  constexpr uint16_t text = UiTheme::rgb(231, 246, 248);
-  constexpr uint16_t muted = UiTheme::rgb(157, 188, 197);
-  const int track = top + 18;
-  canvas.setTextSize(2);
-  canvas.setTextColor(muted);
-  canvas.setCursor(left, top);
-  canvas.print(title);
-  canvas.setTextColor(text);
-  canvas.setCursor(left + width - static_cast<int>(strlen(value)) * 12, top);
-  canvas.print(value);
-  canvas.fillRoundRect(left, track, width, 5, 1, UiTheme::rgb(27, 55, 72));
-  if (valid) {
-    const int filled = lroundf(clamp_value(fraction, 0.0f, 1.0f) * width);
-    if (filled) canvas.fillRoundRect(left, track, filled, 5, 1, accent);
-    canvas.drawFastVLine(left + clamp_value(filled, 1, width - 2), track - 1, 7, text);
-  }
-  for (int tick = 0; tick <= 25; ++tick)
-    canvas.drawFastVLine(left + lroundf(tick * width / 25.0f), track + 6,
-                         tick % 5 == 0 ? 3 : 1, muted);
-  canvas.setTextSize(1);
-  canvas.setTextColor(muted);
-  for (int tick = 0; tick <= 5; ++tick) {
-    char label[8];
-    snprintf(label, sizeof(label), "%d", minimum + tick * majorStep);
-    const int x = left + lroundf(tick * width / 5.0f);
-    canvas.setCursor(x - static_cast<int>(strlen(label)) * 3, track + 11);
-    canvas.print(label);
-  }
-}
-
-void draw(const VoiceStatus &voice) {
-  auto &canvas = DisplayDriver::canvas();
-  canvas.fillScreen(aiPage ? 0 : UiTheme::rgb(7, 19, 28));
-  canvas.setTextColor(0xffff);
-  char line[28];
-  if (aiPage) {
-    VoicePage::draw(canvas, uptime_ms(), voice);
-  } else {
-    const auto clock = NetworkServices::clock();
-    const auto indoor = Sensors::reading();
-    canvas.setTextSize(1);
-    canvas.setTextColor(UiTheme::rgb(223, 239, 241));
-    canvas.setCursor(14, 6);
-    canvas.print(clock.valid ? clock.time : "--:--:--");
-    if (indoor.valid) snprintf(line, sizeof(line), "%.1f C", indoor.temperature);
-    else snprintf(line, sizeof(line), "--.- C");
-    drawIndoorScale(canvas, 26, "TEMP", line, indoor.valid, (indoor.temperature + 10.0f) / 50.0f,
-                    UiTheme::rgb(240, 165, 104), -10, 10);
-    if (indoor.valid) snprintf(line, sizeof(line), "%.1f%%", indoor.humidity);
-    else snprintf(line, sizeof(line), "--.-%%");
-    drawIndoorScale(canvas, 70, "RH", line, indoor.valid, indoor.humidity / 100.0f,
-                    UiTheme::rgb(99, 212, 220), 0, 20);
-    drawWifiStatus(canvas);
-    drawHotspotQr(canvas);
-  }
-  DisplayDriver::present();
-}
 
 const char *voiceError(const VoiceStatus &voice) {
   if (voice.stage == VoiceStage::Disabled) return "语音助手已关闭";
@@ -356,8 +216,7 @@ void drawTft(TftUi::View &view, const VoiceStatus &voice, uint32_t now) {
             humidity > AppSettings::COMFORT_HUMIDITY_MAX ? "偏湿" : "舒适"};
     if (page == Page::Clock) {
       const auto clock = NetworkServices::clock();
-      char time[6], date[48] = {};
-      snprintf(time, sizeof(time), "%.5s", clock.time);
+      char date[48] = {};
       if (clock.valid) {
         static const char *const Days[] = {"日", "一", "二", "三", "四", "五", "六"};
         const time_t current = ::time(nullptr);
@@ -366,7 +225,7 @@ void drawTft(TftUi::View &view, const VoiceStatus &voice, uint32_t now) {
           snprintf(date, sizeof(date), "%d月%d日 周%s", local.tm_mon + 1, local.tm_mday,
                    Days[local.tm_wday]);
       }
-      view.clock(time, date, reading, status);
+      view.clock(clock.time, date, reading, status);
     } else if (page == Page::Environment) {
       view.environment(reading, status);
     } else {
@@ -481,32 +340,28 @@ void AppController::update() {
     page = Page::Clock;
     redraw = true;
   }
-  // Reapply the current output once after startup, including on the ASCII UI.
+  // Reapply the current output once after startup.
   const bool refresh = refreshBootLight && now - bootStarted >= 1800;
   if (refresh) refreshBootLight = false;
   followVoiceLight(refresh);
   if (talking) power.touch(now);
-  if (!power.sleeping && !talking && !aiPage && !bootPage &&
+  const bool normalDisplay = DisplayDriver::hasTftUi();
+  if (normalDisplay && !power.sleeping && !talking && !aiPage && !bootPage &&
       !screenButton.active() && !aiButton.active()) {
     if (power.shouldSleep(now, settings.screenTimeout)) setScreenAwake(false, now);
     else setDimmed(power.shouldSleep(now + DimMs, settings.screenTimeout));
   }
 
-  if (!DisplayDriver::ready() || power.sleeping) return;
+  if (!normalDisplay || power.sleeping) return;
   static uint32_t lastDraw = 0;
   static bool wasAi = false;
-  const uint32_t drawInterval = !aiPage ? 500 : DisplayDriver::hasTftUi() ? 40 : 100;
+  const uint32_t drawInterval = aiPage ? 40 : 500;
   if (!redraw && wasAi == aiPage &&
       (bootPage || now - lastDraw < drawInterval)) return;
-  if (DisplayDriver::hasTftUi()) {
-    auto *view = DisplayDriver::lockTftUi();
-    if (!view) return;
-    drawTft(*view, voice, now);
-    DisplayDriver::unlockTftUi();
-  } else {
-    draw(voice);
-    if (advanceReply) advanceReply = false;
-  }
+  auto *view = DisplayDriver::lockTftUi();
+  if (!view) return;
+  drawTft(*view, voice, now);
+  DisplayDriver::unlockTftUi();
   redraw = false;
   lastDraw = now;
   wasAi = aiPage;
