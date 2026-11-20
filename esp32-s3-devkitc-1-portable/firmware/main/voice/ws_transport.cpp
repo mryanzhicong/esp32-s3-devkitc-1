@@ -1,6 +1,7 @@
 #include "diagnostics/logging.h"
 #include "core/config.h"
 #include "voice/ws_transport.h"
+#include "voice/captions.h"
 #include "core/helpers.h"
 #include "core/task_config.h"
 #include "voice/session.h"
@@ -144,9 +145,14 @@ void control() {
         portENTER_CRITICAL(&lock); ++diagnostics.thinking; portEXIT_CRITICAL(&lock);
 #endif
       } else if (!strcmp(type->valuestring, "transcript")) {
+        const cJSON *text = cJSON_GetObjectItemCaseSensitive(root, "text");
+        if (cJSON_IsString(text)) VoiceCaptions::write(VoiceCaptions::Field::Transcript, text->valuestring);
 #if APP_DIAGNOSTICS_ENABLED
         portENTER_CRITICAL(&lock); ++diagnostics.transcripts; portEXIT_CRITICAL(&lock);
 #endif
+      } else if (!strcmp(type->valuestring, "reply_text")) {
+        const cJSON *text = cJSON_GetObjectItemCaseSensitive(root, "text");
+        if (cJSON_IsString(text)) VoiceCaptions::write(VoiceCaptions::Field::Reply, text->valuestring, true);
       } else if (!strcmp(type->valuestring, "audio_start")) {
         cJSON *rate = cJSON_GetObjectItemCaseSensitive(root, "sample_rate");
         cJSON *channels = cJSON_GetObjectItemCaseSensitive(root, "channels");
@@ -178,7 +184,14 @@ void control() {
         if (!valid) fail("WS INCOMPLETE AUDIO");
       } else if (!strcmp(type->valuestring, "done")) {
         portENTER_CRITICAL(&lock);
-        const bool ended = audioEnded; serverDone = ended;
+        const bool ended = audioEnded;
+        portEXIT_CRITICAL(&lock);
+        if (ended) {
+          const cJSON *reply = cJSON_GetObjectItemCaseSensitive(root, "reply");
+          if (cJSON_IsString(reply)) VoiceCaptions::write(VoiceCaptions::Field::Reply, reply->valuestring);
+        }
+        portENTER_CRITICAL(&lock);
+        serverDone = ended;
 #if APP_DIAGNOSTICS_ENABLED
         if (ended) ++diagnostics.serverDone;
 #endif
@@ -302,7 +315,7 @@ void turn() {
   if (!AudioOutput::beginAi()) { fail("SPEAKER MUTED"); return; }
   if (!waitFor(kConnected | kReady, 15000)) return;
   xEventGroupClearBits(events, kRecordingReady);
-  if (!sendText("{\"type\":\"start\",\"sample_rate\":16000,\"channels\":1}")) return;
+  if (!sendText("{\"type\":\"start\",\"sample_rate\":16000,\"channels\":1,\"captions\":true}")) return;
   if (!waitFor(kRecordingReady, 20000)) return;
   size_t sent = 0;
   while (!failed() && !cancelled()) {
@@ -621,7 +634,15 @@ void VoiceWs::update(uint32_t now) {
   if (voice.stage == VoiceStage::Done && !voice.workerActive && now - voice.stageStartedMs >= VoiceFormat::DONE_HOLD_MS) state(VoiceStage::Ready, "HOLD TO TALK");
 }
 VoiceStatus VoiceWs::status() {
-  portENTER_CRITICAL(&lock); VoiceStatus value = conversation.status; portEXIT_CRITICAL(&lock);
+  portENTER_CRITICAL(&lock);
+  VoiceStatus value = conversation.status;
+  if (sampleRate && value.stage == VoiceStage::Playing) {
+    value.playedMs = acknowledgementBytes * 500ULL / sampleRate;
+    value.playbackDurationKnown = audioEnded && receivedBytes != 0;
+    if (value.playbackDurationKnown)
+      value.playbackPercent = acknowledgementBytes * 100ULL / receivedBytes;
+  }
+  portEXIT_CRITICAL(&lock);
   value.speakerLevel = value.stage == VoiceStage::Playing ? AudioOutput::aiLevel() : 0;
   return value;
 }

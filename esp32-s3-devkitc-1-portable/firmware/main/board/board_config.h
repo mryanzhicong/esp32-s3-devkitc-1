@@ -37,5 +37,10 @@ constexpr uint16_t DISPLAY_WIDTH = 240;
 constexpr uint16_t DISPLAY_HEIGHT = 240;
 // 240 行可视区域位于 ST7789 的 320 行显存一端。
 constexpr int DISPLAY_MIRRORED_Y_GAP = 80;
-constexpr uint32_t DISPLAY_SPI_HZ = 13333333;
+// 40 MHz is the first bring-up setting. Select 13333333 if the panel shows corruption.
+constexpr uint32_t DISPLAY_SPI_HZ = 40000000;
+constexpr float COMFORT_TEMP_MIN_C = 18.0f;
+constexpr float COMFORT_TEMP_MAX_C = 28.0f;
+constexpr float COMFORT_HUMIDITY_MIN = 35.0f;
+constexpr float COMFORT_HUMIDITY_MAX = 65.0f;
 }

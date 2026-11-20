@@ -50,8 +50,15 @@ bool RgbLight::begin() {
 }
 
 bool RgbLight::set(bool enabled, uint8_t color, uint8_t brightnessPercent) {
-  if (!ready) return false;
   const Color &selected = kColors[color < COLOR_COUNT ? color : 0];
+  return setRgb(enabled, (uint32_t(selected.red) << 16) | (uint32_t(selected.green) << 8) |
+                         selected.blue, brightnessPercent);
+}
+
+bool RgbLight::setRgb(bool enabled, uint32_t color, uint8_t brightnessPercent) {
+  if (!ready) return false;
+  const Color selected{static_cast<uint8_t>(color >> 16), static_cast<uint8_t>(color >> 8),
+                       static_cast<uint8_t>(color)};
   // Map 0-100% to the full 8-bit brightness range, then apply the selected color.
   const uint16_t level = enabled ?
       (static_cast<uint16_t>(brightnessPercent > 100 ? 100 : brightnessPercent) *

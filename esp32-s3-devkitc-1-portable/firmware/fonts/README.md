@@ -1,6 +1,8 @@
 # 屏幕字体
 
-TFT 界面改版使用的字体，用法见 [TFT 界面改版方案](../../docs/tft-ui-redesign.md)。这里的字体不编译进应用镜像，而是单独烧录到 `font` 分区（分区调整尚未实施）。
+TFT 界面改版使用的字体，用法见 [TFT 界面改版方案](../../docs/tft-ui-redesign.md)。原始字体和协议全文单独烧录到 `font` 分区。
+
+在固件目录运行 `python fonts/flash_font.py` 生成字体镜像。用 ESP-IDF 环境执行 `idf.py -p COMx flash` 写入新分区表和应用后，再运行 `python fonts/flash_font.py --port COMx` 烧录字体。脚本从分区表读取起始地址，当前为 `0x810000`，并核对原版字体的 SHA-256。之后仅更新应用时可以使用 `idf.py -p COMx app-flash`。
 
 ## HarmonyOS_Sans_SC_Medium.ttf
 

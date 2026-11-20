@@ -13,6 +13,9 @@ struct VoiceStatus {
   uint16_t recordedMs = 0;
   uint16_t httpStatus = 0;
   uint8_t speakerLevel = 0;
+  uint32_t playedMs = 0;
+  uint8_t playbackPercent = 0;
+  bool playbackDurationKnown = false;
   char message[32] = "CONFIGURE GATEWAY";
 };
 

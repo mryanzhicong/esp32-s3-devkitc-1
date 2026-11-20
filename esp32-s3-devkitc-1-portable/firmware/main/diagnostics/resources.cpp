@@ -1,4 +1,5 @@
 #include "diagnostics/resources.h"
+#include "display/tft_fonts.h"
 #include "esp_flash.h"
 #include "esp_heap_caps.h"
 #include "esp_image_format.h"
@@ -21,6 +22,7 @@ const char *partitionTypeName(esp_partition_type_t type) {
   }
 }
 const char *partitionSubtypeName(esp_partition_subtype_t subtype) {
+  if (subtype == TftFonts::PartitionSubtype) return "font";
   switch (subtype) {
     case ESP_PARTITION_SUBTYPE_APP_FACTORY: return "factory";
     case ESP_PARTITION_SUBTYPE_DATA_NVS: return "nvs";
@@ -90,6 +92,9 @@ ResourceSnapshot ResourceMonitor::snapshot() {
       const bool valid = esp_image_verify(ESP_IMAGE_VERIFY, &position, &metadata) == ESP_OK;
       add("factory", valid ? metadata.image_len : 0, appPartition);
     }
+    const auto *fontPartition = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, TftFonts::PartitionSubtype, "font");
+    if (fontPartition) add("font", TftFonts::imageBytes(fontPartition), fontPartition);
     const auto *storagePartition = esp_partition_find_first(
         ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, "storage");
     if (storagePartition) add("storage", 0, storagePartition);

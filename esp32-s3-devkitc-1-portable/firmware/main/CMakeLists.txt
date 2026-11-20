@@ -20,12 +20,13 @@ idf_component_register(
     SRCS "app_main.cpp"
          "app/controller.cpp" "app/settings.cpp"
          "display/screen.cpp" "display/canvas.cpp" "display/voice_page.cpp"
+         "display/tft_ui.cpp" "display/tft_fonts.cpp"
          "devices/sht41.cpp" "devices/rgb_light.cpp"
          "devices/i2c_bus.cpp" "devices/ds3231.cpp"
          "network/network.cpp" "network/wifi.cpp" "network/provisioning.cpp"
          "network/control.cpp" "network/clock.cpp"
          "audio/microphone.cpp" "audio/speaker.cpp"
-         "voice/assistant.cpp" "voice/http_transport.cpp" "voice/ws_transport.cpp"
+         "voice/assistant.cpp" "voice/captions.cpp" "voice/http_transport.cpp" "voice/ws_transport.cpp"
          "diagnostics/resources.cpp" "diagnostics/device_logs.cpp"
          "diagnostics/logging.cpp"
     INCLUDE_DIRS "."
@@ -35,6 +36,20 @@ idf_component_register(
              esp_app_format spi_flash esp_http_server esp_websocket_client
     EMBED_FILES "web/index.html.gz"
 )
+
+idf_component_get_property(lvgl_lib lvgl__lvgl COMPONENT_LIB)
+idf_component_get_property(lvgl_dir lvgl__lvgl COMPONENT_DIR)
+idf_component_get_property(freetype_lib espressif__freetype COMPONENT_LIB)
+target_link_libraries(${lvgl_lib} PRIVATE ${freetype_lib})
+target_sources(${lvgl_lib} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/display/lv_memory.c")
+# LVGL supplies FT_Stream_Open and FT_New_Memory for its read-only lv_fs port.
+set_property(SOURCE "${lvgl_dir}/src/libs/freetype/lv_ftsystem.c"
+             TARGET_DIRECTORY ${lvgl_lib} APPEND PROPERTY COMPILE_DEFINITIONS FT2_BUILD_LIBRARY)
+get_target_property(freetype_sources freetype SOURCES)
+list(FILTER freetype_sources EXCLUDE REGEX "/ftsystem\\.c$")
+set_property(TARGET freetype PROPERTY SOURCES "${freetype_sources}")
+# Pull the platform object from liblvgl before libfreetype needs its symbols.
+target_link_options(${COMPONENT_LIB} INTERFACE "LINKER:--undefined=FT_Stream_Open")
 
 # Compile business DEBUG calls while leaving SDK logging verbosity unchanged.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE LOG_LOCAL_LEVEL=ESP_LOG_DEBUG)

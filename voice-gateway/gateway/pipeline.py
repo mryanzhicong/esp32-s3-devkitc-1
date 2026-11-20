@@ -81,18 +81,18 @@ class Pipeline:
         with single_error():
             return await self.stt.transcribe(rate, audio, ready)
 
-    async def respond(self, history: list, text: str, output: Output) -> str:
+    async def respond(self, history: list, text: str, output: Output, on_text=None) -> str:
         messages = list(history) + [{"role": "user", "content": text}]
         if self.assistant["system_prompt"]:
             messages.insert(0, {"role": "system", "content": self.assistant["system_prompt"]})
         chunks: asyncio.Queue = asyncio.Queue(maxsize=8)
         with single_error():
             async with asyncio.TaskGroup() as group:
-                reply = group.create_task(self.write(messages, chunks))
+                reply = group.create_task(self.write(messages, chunks, on_text))
                 group.create_task(self.speak(chunks, output))
         return reply.result()
 
-    async def write(self, messages: list, chunks: asyncio.Queue) -> str:
+    async def write(self, messages: list, chunks: asyncio.Queue, on_text=None) -> str:
         limit = self.assistant["max_reply_chars"]
         segmenter = Segmenter(self.assistant["text_chunk_chars"])
         sent: list[str] = []
@@ -101,6 +101,8 @@ class Pipeline:
 
         async def emit(piece: str):
             sent.append(piece)
+            if piece and on_text is not None:
+                await on_text(piece)
             if piece.strip():
                 await chunks.put(piece)
 

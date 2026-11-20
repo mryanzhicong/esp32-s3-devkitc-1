@@ -2,6 +2,7 @@
 #include "core/config.h"
 #include "voice/assistant.h"
 #include "voice/http_transport.h"
+#include "voice/captions.h"
 #include "core/helpers.h"
 #include "core/task_config.h"
 #include "voice/session.h"
@@ -17,6 +18,7 @@
 #include "lwip/sockets.h"
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 namespace {
 constexpr size_t kMaxFrames = VoiceFormat::MAX_RECORD_FRAMES;
@@ -101,6 +103,10 @@ bool playResponse(esp_http_client_handle_t client) {
     setState(VoiceStage::Error, "INVALID WAV");
     return false;
   }
+  const uint32_t total = remaining;
+  portENTER_CRITICAL(&stateLock);
+  conversation.status.playbackDurationKnown = true;
+  portEXIT_CRITICAL(&stateLock);
   setState(VoiceStage::Playing, "PLAYING");
   ESP_LOGD(LogTags::Http, "Reply WAV: sample_rate=%lu, bytes=%lu",
            static_cast<unsigned long>(rate), static_cast<unsigned long>(remaining));
@@ -115,10 +121,23 @@ bool playResponse(esp_http_client_handle_t client) {
       return false;
     }
     remaining -= wanted;
+    portENTER_CRITICAL(&stateLock);
+    conversation.status.playbackPercent = static_cast<uint8_t>((total - remaining) * 100ULL / total);
+    portEXIT_CRITICAL(&stateLock);
   }
   if (cancelled()) return false;
   setState(VoiceStage::Done, "DONE");
   return true;
+}
+
+esp_err_t receiveHeader(esp_http_client_event_t *event) {
+  if (event->event_id != HTTP_EVENT_ON_HEADER || !event->header_key) return ESP_OK;
+  using VoiceCaptions::Field;
+  if (!strcasecmp(event->header_key, "X-Transcript-Base64"))
+    VoiceCaptions::writeBase64(Field::Transcript, event->header_value);
+  else if (!strcasecmp(event->header_key, "X-Reply-Base64"))
+    VoiceCaptions::writeBase64(Field::Reply, event->header_value);
+  return ESP_OK;
 }
 void sendTurn(size_t frames) {
   if (cancelled()) return;
@@ -131,6 +150,7 @@ void sendTurn(size_t frames) {
   cfg.timeout_ms = kConnectTimeoutMs;
   cfg.crt_bundle_attach = esp_crt_bundle_attach;
   cfg.buffer_size = 2048;
+  cfg.event_handler = receiveHeader;
   esp_http_client_handle_t client = esp_http_client_init(&cfg);
   if (!client) {
     setState(VoiceStage::Error, "HTTP INIT FAILED");

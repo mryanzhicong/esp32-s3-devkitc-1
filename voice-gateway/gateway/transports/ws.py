@@ -79,12 +79,18 @@ class Connection:
         if self.received < MIN_INPUT_BYTES:
             raise GatewayError("TOO_SHORT", "Recording is too short")
 
-    async def respond(self, text: str, session: Session) -> str:
+    async def respond(self, text: str, session: Session, captions: bool) -> str:
         self.phase = "responding"
         await self.control("thinking")
         await self.control("transcript", text=text)
         await self.control("audio_start", sample_rate=self.pipeline.sample_rate, channels=1, format="pcm_s16le")
-        reply = await self.pipeline.respond(session.history, text, self.send_audio)
+        async def send_caption(piece: str):
+            await self.control("reply_text", text=piece)
+
+        if captions:
+            reply = await self.pipeline.respond(session.history, text, self.send_audio, on_text=send_caption)
+        else:
+            reply = await self.pipeline.respond(session.history, text, self.send_audio)
         # An explicit end lets the device play a final prebuffer below its threshold.
         await self.control("audio_end", bytes=self.sent)
         async with self.credit, asyncio.timeout(ACK_TIMEOUT):
@@ -92,14 +98,14 @@ class Connection:
         session.commit(text, reply, self.assistant["history_turns"])
         return reply
 
-    async def run_turn(self, session: Session, text: str | None):
+    async def run_turn(self, session: Session, text: str | None, captions: bool):
         error, reply = None, ""
         try:
             async with asyncio.timeout(self.server["turn_timeout_seconds"]):
                 if text is None:
                     async with asyncio.timeout(self.max_record_seconds + 30):
                         text = await self.pipeline.recognize(INPUT_RATE, self.audio_input(), self.recording_ready)
-                reply = await self.respond(text, session)
+                reply = await self.respond(text, session, captions)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -131,7 +137,8 @@ class Connection:
         self.reserved = self.runtime.reserve(self.identifier)
         self.reset()
         self.phase = "recording" if text is None else "responding"
-        self.task = asyncio.create_task(self.run_turn(self.reserved.session, text))
+        self.task = asyncio.create_task(self.run_turn(
+            self.reserved.session, text, command.get("captions") is True))
 
     async def recording_frame(self, data: bytes):
         if self.phase != "recording" or not self.input_ready or not data \

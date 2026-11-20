@@ -1,5 +1,6 @@
 #include "audio/microphone.h"
 #include "voice/assistant.h"
+#include "voice/captions.h"
 #include "diagnostics/logging.h"
 #include "voice/http_transport.h"
 #include "voice/ws_transport.h"
@@ -105,6 +106,7 @@ VoiceAssistant::ConfigurationInfo VoiceAssistant::configuration() {
   return {mode == Mode::WebSocket ? "ws" : "http", configState(mode)};
 }
 bool VoiceAssistant::begin(bool enabled, uint8_t protocol) {
+  VoiceCaptions::begin();
   mode = modeFor(protocol);
   uint8_t mac[6] = {};
   if (esp_wifi_get_mac(WIFI_IF_STA, mac) == ESP_OK)
@@ -178,7 +180,8 @@ void VoiceAssistant::setNetworkConnected(bool connected) {
     VoiceWs::setNetworkConnected(connected);
 }
 void VoiceAssistant::start(bool connected) {
-  if (switching || !transportReady) return;
+  if (switching || !transportReady || busy()) return;
+  VoiceCaptions::clear();
   if (mode == Mode::WebSocket) VoiceWs::start(connected);
   else if (mode == Mode::Http) VoiceHttp::start(connected);
 }

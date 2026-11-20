@@ -62,6 +62,25 @@ def test_ws_audio_start_reports_tts_rate():
                                              "channels": 1, "format": "pcm_s16le"}
 
 
+def test_ws_caption_opt_in_delivers_text_before_corresponding_audio():
+    with running(config("ws")) as (_, client):
+        with client.websocket_connect("/ws/v1/turn", headers=headers()) as socket:
+            assert socket.receive_json()["type"] == "ready"
+            socket.send_json({"type": "start", "sample_rate": 16000, "channels": 1, "captions": True})
+            assert socket.receive_json()["type"] == "recording"
+            for _ in range(3):
+                socket.send_bytes(b"\x00\x00" * 1600)
+            socket.send_json({"type": "finish"})
+            assert socket.receive_json() == {"type": "thinking"}
+            assert socket.receive_json() == {"type": "transcript", "text": "你好"}
+            assert socket.receive_json()["type"] == "audio_start"
+            assert socket.receive_json() == {"type": "reply_text", "text": "收到"}
+            pcm = socket.receive_bytes()
+            socket.send_json({"type": "ack", "bytes": len(pcm)})
+            assert socket.receive_json() == {"type": "audio_end", "bytes": len(pcm)}
+            assert socket.receive_json() == {"type": "done", "reply": "收到"}
+
+
 def test_ws_auth_and_invalid_ack():
     with running(config("ws")) as (app, client):
         with pytest.raises(WebSocketDisconnect):

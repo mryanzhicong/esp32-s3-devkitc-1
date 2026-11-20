@@ -142,6 +142,8 @@ Base64 响应头使用 UTF-8 文本编码。用 GET 访问两个 POST 接口会�
 
 服务依次发送 `thinking`、`transcript`、`audio_start`，随后输出二进制单声道 PCM16LE，采样率由 `audio_start` 给出。
 
+需要播放字幕的设备可在 `start` 或 `text` 控制帧加入 `"captions":true`。服务会以 `{"type":"reply_text","text":"…"}` 发送回复片段，每段在交给语音合成之前发出。客户端按顺序拼接片段，并以 `done.reply` 获取最终全文。
+
 输出使用有界窗口，客户端以 `{"type":"ack","bytes":累计字节数}` 确认已消费的音频。服务发送 `audio_end` 后等待全部确认，再发送包含回复文本的 `done`。
 
 发生错误时服务发送 `error` 并关闭连接。客户端可发送 `cancel` 打断当前轮次。网关停止本轮上游任务并清理状态后，在同一连接上回复 `cancelled`。客户端收到确认后可以开始下一轮。
