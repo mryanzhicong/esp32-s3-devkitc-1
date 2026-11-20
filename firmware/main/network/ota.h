@@ -47,7 +47,7 @@ OtaNotesState installedNotes(OtaReleaseNotes &release);
 // Published by the controller: automatic installs only start while the device is
 // idle, and only when the "automatic update" setting is enabled.
 void setIdle(bool idle);
-void setAutoUpdate(bool enabled);
+void setSchedule(bool autoInstall, uint32_t checkIntervalMs);
 
 // OTA download credentials live in NVS and are configured once over USB.
 bool saveCredentials(const char *username, const char *password);

@@ -443,7 +443,7 @@ input[type=range]:disabled{opacity:.45;cursor:not-allowed}
 .ota-version:disabled{color:var(--muted);cursor:default}
 .ota-notes{padding-inline-start:1.3em;overflow-wrap:anywhere}
 .ota-notes li + li{margin-top:6px}
-.ota-dialog{width:min(450px,calc(100% - 32px));max-height:80vh;overflow:auto;color:var(--text)}
+.ota-dialog{position:fixed;inset:0;margin:auto;width:min(450px,calc(100% - 32px));max-height:80vh;max-height:80dvh;overflow:auto;color:var(--text)}
 .ota-dialog::backdrop{background:rgba(0,0,0,.5)}
 .part-row{padding:8px 0;font-variant-numeric:tabular-nums}
 .part-row + .part-row{border-top:1px solid var(--line)}
@@ -726,6 +726,10 @@ details[open] summary .icon{transform:rotate(90deg)}
             <label class="switch"><input id="autoUpdate" type="checkbox" role="switch" data-key="autoUpdate" aria-label="自动更新"><span class="track"></span></label>
           </div>
         </div>
+        <div class="field">
+          <div class="field-head"><span class="field-label">检查间隔</span><span class="save-fb" data-fb="otaCheckInterval"></span></div>
+          <div class="chips" id="otaIntervalChips" role="group" aria-label="检查间隔"></div>
+        </div>
       </section>
       <section class="card">
         <h2>AI 网关</h2>
@@ -967,6 +971,7 @@ details[open] summary .icon{transform:rotate(90deg)}
     { name: '白', rgb: '255, 255, 255' }
   ];
   var BACKLIGHT = ['15 秒', '30 秒', '1 分钟', '2 分钟', '5 分钟', '10 分钟', '30 分钟', '常亮'];
+  var OTA_CHECK_INTERVALS = ['1 小时', '6 小时', '12 小时', '24 小时'];
   var WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   var params = new URLSearchParams(location.search);
   var MOCK = location.protocol === 'file:' || params.has('mock');
@@ -1290,11 +1295,8 @@ details[open] summary .icon{transform:rotate(90deg)}
       node.checked = Number(node.value) === Number(value);
     });
   }
-  function setChips(value) {
-    if (state.pending.has('backlight')) return;
-    $$('#backlightChips .chip').forEach(function (button) {
-      button.setAttribute('aria-pressed', String(Number(button.dataset.value) === Number(value)));
-    });
+  function setChips(id, key, value) {
+    if (!state.pending.has(key)) highlightChip(id, Number(value));
   }
   function setColors(value) {
     if (state.pending.has('lightColor')) return;
@@ -1302,8 +1304,8 @@ details[open] summary .icon{transform:rotate(90deg)}
       button.setAttribute('aria-pressed', String(Number(button.dataset.value) === Number(value)));
     });
   }
-  function highlightChip(index) {
-    $$('#backlightChips .chip').forEach(function (button) {
+  function highlightChip(id, index) {
+    $$('#' + id + ' .chip').forEach(function (button) {
       button.setAttribute('aria-pressed', String(Number(button.dataset.value) === index));
     });
   }
@@ -1379,7 +1381,9 @@ details[open] summary .icon{transform:rotate(90deg)}
     setSwitch('lightFollowsVoice', values.lightFollowsVoice);
     setRadio('gateway', values.gatewayProtocol);
     setRadio('rotate', values.rotate);
-    setChips(values.backlight);
+    setChips('backlightChips', 'backlight', values.backlight);
+    setChips('otaIntervalChips', 'otaCheckInterval',
+      values.otaCheckInterval === undefined ? 1 : values.otaCheckInterval);
     setColors(values.lightColor);
     if (!state.pending.has('light')) el('lightCard').classList.toggle('dim', !Number(values.light));
     updateDisabled();
@@ -2126,19 +2130,19 @@ details[open] summary .icon{transform:rotate(90deg)}
     }
   }
 
-  function buildChips() {
-    var host = el('backlightChips');
-    BACKLIGHT.forEach(function (label, index) {
+  function buildChips(id, key, labels) {
+    var host = el(id);
+    labels.forEach(function (label, index) {
       var button = document.createElement('button');
       button.type = 'button';
       button.className = 'chip';
       button.textContent = label;
-      button.dataset.key = 'backlight';
+      button.dataset.key = key;
       button.dataset.value = String(index);
       button.setAttribute('aria-pressed', 'false');
       button.addEventListener('click', function () {
-        highlightChip(index);
-        saveSetting('backlight', index, button);
+        highlightChip(id, index);
+        saveSetting(key, index, button);
       });
       host.appendChild(button);
     });
@@ -2315,7 +2319,8 @@ details[open] summary .icon{transform:rotate(90deg)}
           gatewayProtocol: 1,
           wifiEnabled: 1,
           screenBrightness: 100,
-          autoUpdate: 1
+          autoUpdate: 1,
+          otaCheckInterval: 1
         },
         settingLimits: {
           volume: 100,
@@ -2329,7 +2334,8 @@ details[open] summary .icon{transform:rotate(90deg)}
           gatewayProtocol: 1,
           wifiEnabled: 1,
           screenBrightness: 100,
-          autoUpdate: 1
+          autoUpdate: 1,
+          otaCheckInterval: 3
         }
       }
     };
@@ -2549,7 +2555,8 @@ details[open] summary .icon{transform:rotate(90deg)}
     if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
     if (MOCK) setupMock();
     bindUI();
-    buildChips();
+    buildChips('backlightChips', 'backlight', BACKLIGHT);
+    buildChips('otaIntervalChips', 'otaCheckInterval', OTA_CHECK_INTERVALS);
     buildSwatches(el('settingsColors'));
     route();
     refreshSession().catch(function () {});

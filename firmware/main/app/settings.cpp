@@ -18,6 +18,8 @@ constexpr Descriptor entries[] = {
     {Key::WifiEnabled, "wifiEnabled", nullptr, 1, nullptr, &Values::wifiEnabled},
     {Key::LightFollowsVoice, "lightFollowsVoice", "light-follow", 1, nullptr, &Values::lightFollowsVoice},
     {Key::AutoUpdate, "autoUpdate", "ota-auto", 1, nullptr, &Values::autoUpdate},
+    {Key::OtaCheckInterval, "otaCheckInterval", "ota-check-int", OTA_CHECK_INTERVAL_COUNT - 1,
+     &Values::otaCheckInterval, nullptr},
 };
 static_assert(sizeof(entries) / sizeof(entries[0]) == KEY_COUNT);
 static_assert([] {

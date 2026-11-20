@@ -1,4 +1,5 @@
 #include "network/ota.h"
+#include "app/settings.h"
 #include "core/config.h"
 #include "core/helpers.h"
 #include "core/task_config.h"
@@ -41,9 +42,8 @@ constexpr size_t ManifestBodyCapacity = 4096;
 constexpr size_t ErrorCapacity = 64;
 constexpr uint32_t ReadBackChunk = 4096;
 
-// First check within one minute of the link coming up, then every six hours.
+// Start checking after boot, then use the configured interval.
 constexpr uint32_t FirstCheckDelayMs = 20000;
-constexpr uint32_t CheckIntervalMs = 6 * 60 * 60 * 1000;
 // A new image is confirmed once the UI is up for a minute and the manifest was read.
 constexpr uint32_t ConfirmStableMs = 60000;
 constexpr uint32_t ConfirmDeadlineMs = 10 * 60 * 1000;
@@ -86,6 +86,7 @@ struct Shared {
   bool manifestSeen = false;  // a manifest was fetched since boot, the confirmation requirement
   bool configured = false;
   bool autoUpdate = false;
+  uint32_t checkIntervalMs = Settings::OTA_CHECK_INTERVAL_MS[Settings::OTA_CHECK_INTERVAL_DEFAULT];
   bool idle = false;
   bool firstCheckStarted = false;
   uint32_t bootMs = 0;
@@ -759,7 +760,7 @@ void OtaUpdater::update(uint32_t now) {
   if (configured && connected) {
     bool due = false;
     portENTER_CRITICAL(&stateLock);
-    due = shared.firstCheckStarted ? now - shared.lastCheckMs >= CheckIntervalMs :
+    due = shared.firstCheckStarted ? now - shared.lastCheckMs >= shared.checkIntervalMs :
                                     now - shared.bootMs >= FirstCheckDelayMs;
     portEXIT_CRITICAL(&stateLock);
     if (due && requestUpdate(Request::Check)) {
@@ -838,9 +839,10 @@ void OtaUpdater::setIdle(bool idle) {
   portEXIT_CRITICAL(&stateLock);
 }
 
-void OtaUpdater::setAutoUpdate(bool enabled) {
+void OtaUpdater::setSchedule(bool autoInstall, uint32_t checkIntervalMs) {
   portENTER_CRITICAL(&stateLock);
-  shared.autoUpdate = enabled;
+  shared.autoUpdate = autoInstall;
+  shared.checkIntervalMs = checkIntervalMs;
   portEXIT_CRITICAL(&stateLock);
 }
 

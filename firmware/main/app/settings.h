@@ -8,6 +8,12 @@ constexpr uint8_t SCREEN_TIMEOUT_DEFAULT = 2;
 inline constexpr uint32_t SCREEN_TIMEOUT_MS[] = {
     15000, 30000, 60000, 120000, 300000, 600000, 1800000, 0};
 
+inline constexpr uint32_t OTA_CHECK_INTERVAL_MS[] = {
+    1u * 3600000, 6u * 3600000, 12u * 3600000, 24u * 3600000};
+constexpr uint8_t OTA_CHECK_INTERVAL_COUNT =
+    sizeof(OTA_CHECK_INTERVAL_MS) / sizeof(OTA_CHECK_INTERVAL_MS[0]);
+constexpr uint8_t OTA_CHECK_INTERVAL_DEFAULT = 1;
+
 struct Values {
   uint8_t volume = 12;
   uint8_t screenTimeout = SCREEN_TIMEOUT_DEFAULT;
@@ -22,12 +28,13 @@ struct Values {
   bool wifiEnabled = true;
   bool lightFollowsVoice = false;
   bool autoUpdate = true;
+  uint8_t otaCheckInterval = OTA_CHECK_INTERVAL_DEFAULT;
 };
 
 enum class Key : uint8_t {
   Volume, ScreenTimeout, LightColor, LightBrightness,
   SoundEnabled, LightEnabled, ScreenRotated, VoiceEnabled, GatewayProtocol,
-  ScreenBrightness, WifiEnabled, LightFollowsVoice, AutoUpdate, Count
+  ScreenBrightness, WifiEnabled, LightFollowsVoice, AutoUpdate, OtaCheckInterval, Count
 };
 
 struct Descriptor {

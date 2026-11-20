@@ -387,7 +387,7 @@ void AppController::update() {
   // button input for two minutes, and no notice on the screen.
   const auto ota = OtaUpdater::status();
   const bool otaBusy = ota.busy;
-  OtaUpdater::setAutoUpdate(settings.autoUpdate);
+  OtaUpdater::setSchedule(settings.autoUpdate, Settings::OTA_CHECK_INTERVAL_MS[settings.otaCheckInterval]);
   const bool idle = !talking && !otaBusy && !aiPage && !bootPage && !reviewing && !showingError &&
                     now - lastInputMs >= 120000;
   OtaUpdater::setIdle(idle);
