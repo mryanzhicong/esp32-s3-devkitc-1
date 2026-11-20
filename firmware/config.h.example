@@ -14,6 +14,18 @@ constexpr char WS_URL[] = "";
 constexpr char DEVICE_TOKEN[] = "";
 }
 
+// ==================== 远程 OTA ====================
+// 设备从独立的文件服务器读取更新清单和版本化镜像，与语音网关的地址和令牌无关。
+// 下载账号在首次迁移时通过 USB 串口执行 `ota_login <用户名> <密码>` 写入 NVS；
+// 下面的编译期账号只是未配置 NVS 时的后备值，建议留空。
+// 清单要求 board 与下方 BOARD 相同、project 与本工程名相同。
+namespace FirmwareConfig {
+constexpr char BOARD[] = "portable";
+constexpr char FIRMWARE_URL[] = "https://file.example.com/ota/portable/manifest.json";
+constexpr char OTA_USERNAME[] = "";
+constexpr char OTA_PASSWORD[] = "";
+}
+
 // ==================== 配网、DNS 与服务参数 ====================
 // 路由器的名称和密码通过手机配网保存到 NVS，不在源码中预设。
 

@@ -822,6 +822,33 @@ details[open] summary .icon{transform:rotate(90deg)}
         <p>字体：HarmonyOS Sans</p>
         <p>Copyright 2021 Huawei Device Co., Ltd.</p>
       </section>
+      <section class="card" id="otaCard">
+        <h2>固件更新</h2>
+        <div class="row"><span class="label">当前版本</span><span class="muted" id="otaVersion">—</span></div>
+        <div class="row"><span class="label">运行分区</span><span class="muted" id="otaPartition">—</span></div>
+        <div class="row"><span class="dot muted" id="otaPendingDot"></span><span class="label">启动确认</span><span class="muted" id="otaPendingText">—</span></div>
+        <div class="row"><span class="label">上次检查</span><span class="muted" id="otaLastCheck">从未</span></div>
+        <div class="row"><span class="label">检查结果</span><span class="muted" id="otaResult">—</span></div>
+        <p class="hint" id="otaCandidateRow" hidden>发现新版本 <strong id="otaCandidate"></strong></p>
+        <p class="hint" id="otaBadRow" hidden>跳过已知问题版本 <strong id="otaBadVersion"></strong></p>
+        <p class="error-text" id="otaNotice" hidden>未配置 OTA 下载账号，请通过 USB 串口执行 ota_login 命令后重启。</p>
+        <p class="error-text" id="otaFailed" role="status" hidden></p>
+        <div class="metric" id="otaProgressWrap" hidden>
+          <div class="metric-head"><span class="metric-label" id="otaStageText">—</span></div>
+          <div class="bar" id="otaProgressBar"><span id="otaProgressFill"></span></div>
+        </div>
+        <button id="otaCheckBtn" class="btn ghost block" type="button" data-write>
+          <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg><span>检查更新</span>
+        </button>
+        <button id="otaInstallBtn" class="btn primary block" type="button" data-write hidden>安装新版本</button>
+        <div class="switch-row switch-field">
+          <label class="label" for="autoUpdate">自动更新</label>
+          <div class="head-actions">
+            <span class="save-fb" data-fb="autoUpdate"></span>
+            <label class="switch"><input id="autoUpdate" type="checkbox" role="switch" data-key="autoUpdate" aria-label="自动更新"><span class="track"></span></label>
+          </div>
+        </div>
+      </section>
       <section class="card">
         <h2>系统资源</h2>
         <div class="metrics">
@@ -946,7 +973,8 @@ details[open] summary .icon{transform:rotate(90deg)}
     manualPassword: '',
     apMode: 'keep',
     apDirty: false,
-    lastNetworksKey: ''
+    lastNetworksKey: '',
+    otaAction: ''
   };
 
   var mock = null;
@@ -1170,6 +1198,12 @@ details[open] summary .icon{transform:rotate(90deg)}
     $$('[data-write]').forEach(function (node) {
       node.disabled = state.offline;
     });
+    var ota = otaInfo();
+    var otaOnline = !state.offline && state.settings.wifiEnabled !== 0 && Boolean((state.control || {}).ssid);
+    var otaCheck = el('otaCheckBtn');
+    if (otaCheck) otaCheck.disabled = !otaOnline || !ota.configured || ota.busy || Boolean(state.otaAction);
+    var otaInstall = el('otaInstallBtn');
+    if (otaInstall) otaInstall.disabled = !otaOnline || !ota.configured || ota.busy || Boolean(state.otaAction);
     var wifiOff = state.settings.wifiEnabled === 0;
     var scan = el('scanBtn');
     if (scan) scan.disabled = state.offline || wifiOff || state.scanning || state.connecting;
@@ -1383,6 +1417,7 @@ details[open] summary .icon{transform:rotate(90deg)}
     el('logClock').textContent = logs.clock || '—';
     el('logSht41').textContent = logs.sht41 || '—';
     el('logMicrophone').textContent = logs.microphone || '—';
+    renderOta(data);
   }
   function setCpu(id, value) {
     var amount = num(value);
@@ -1418,6 +1453,78 @@ details[open] summary .icon{transform:rotate(90deg)}
   function setDot(id, value, yes, no) {
     el(id + 'Dot').className = 'dot ' + (value ? 'ok' : 'warn');
     el(id + 'Text').textContent = value ? yes : no;
+  }
+
+  var OTA_STAGE_TEXT = {
+    checking: '正在检查更新',
+    downloading: '正在下载固件',
+    verifying: '正在校验固件',
+    reboot: '固件已写入，设备即将重启'
+  };
+  function otaInfo(data) {
+    data = data || state.control || {};
+    var raw = data.ota && typeof data.ota === 'object' ? data.ota : {};
+    var stage = typeof raw.stage === 'string' && raw.stage ? raw.stage : 'idle';
+    var progress = num(raw.progress);
+    return {
+      stage: stage,
+      progress: progress === null ? 0 : Math.max(0, Math.min(100, Math.round(progress))),
+      busy: raw.busy === true || stage === 'checking' || stage === 'downloading' ||
+        stage === 'verifying' || stage === 'reboot',
+      configured: raw.configured !== false,
+      candidate: typeof raw.candidate === 'string' ? raw.candidate : '',
+      badVersion: typeof raw.badVersion === 'string' ? raw.badVersion : '',
+      lastCheck: typeof raw.lastCheck === 'string' ? raw.lastCheck : '',
+      result: typeof raw.result === 'string' ? raw.result : ''
+    };
+  }
+  function otaOnline(data) {
+    data = data || state.control || {};
+    return state.settings.wifiEnabled !== 0 && Boolean(data.ssid);
+  }
+  function otaText(value, fallback) {
+    return typeof value === 'string' && value ? value : fallback;
+  }
+  function renderOta(data) {
+    data = data || {};
+    var ota = otaInfo(data);
+    el('otaVersion').textContent = otaText(data.version, '—');
+    el('otaPartition').textContent = otaText(data.partition, '—');
+    var pending = data.otaPending === true;
+    el('otaPendingDot').className = 'dot ' + (pending ? 'warn' : 'ok');
+    el('otaPendingText').textContent = pending ? '待确认（连接 OTA 服务器后确认）' : '已确认';
+    el('otaLastCheck').textContent = ota.lastCheck || '从未';
+    el('otaResult').textContent = ota.result || '—';
+
+    el('otaCandidateRow').hidden = !ota.candidate;
+    el('otaCandidate').textContent = ota.candidate;
+    el('otaBadRow').hidden = !ota.badVersion;
+    el('otaBadVersion').textContent = ota.badVersion;
+    el('otaNotice').hidden = ota.configured;
+
+    var stageText = OTA_STAGE_TEXT[ota.stage] || '';
+    if (ota.stage === 'downloading') stageText = '正在下载固件 ' + ota.progress + '%';
+    el('otaProgressWrap').hidden = !stageText;
+    el('otaStageText').textContent = stageText || '—';
+    el('otaProgressBar').hidden = ota.stage !== 'downloading' && ota.stage !== 'verifying';
+    el('otaProgressFill').style.width = (ota.stage === 'verifying' ? 100 : ota.progress) + '%';
+
+    var failed = el('otaFailed');
+    failed.hidden = ota.stage !== 'failed';
+    if (ota.stage === 'failed') failed.textContent = ota.result || '固件更新失败，请检查网络后重试';
+
+    var checking = ota.stage === 'checking' || state.otaAction === 'otaCheck';
+    var check = el('otaCheckBtn');
+    var checkLabel = check.querySelector('span');
+    if (checkLabel) checkLabel.textContent = checking ? '检查中…' : '检查更新';
+    var checkIcon = check.querySelector('.icon');
+    if (checkIcon) checkIcon.classList.toggle('spinning', checking);
+
+    var install = el('otaInstallBtn');
+    install.hidden = !ota.candidate || ota.busy;
+    install.textContent = state.otaAction === 'otaInstall' ? '安装中…' : '安装新版本';
+
+    setSwitch('autoUpdate', state.settings.autoUpdate === undefined ? 1 : state.settings.autoUpdate);
   }
 
   function renderNetworkStatus() {
@@ -1740,6 +1847,40 @@ details[open] summary .icon{transform:rotate(90deg)}
     toast.timer = setTimeout(function () { node.className = 'toast'; }, 3200);
   }
 
+  async function runOtaAction(action) {
+    if (state.offline || state.otaAction) return;
+    var checking = action === 'otaCheck';
+    var ota = otaInfo();
+    if (ota.busy) {
+      toast('设备正在处理固件更新，请稍候');
+      return;
+    }
+    if (!ota.configured) {
+      toast('未配置 OTA 下载账号，请先通过 USB 串口执行 ota_login', 'error');
+      return;
+    }
+    if (!otaOnline()) {
+      toast('Wi-Fi 未连接，无法' + (checking ? '检查更新' : '安装新版本'), 'error');
+      return;
+    }
+    if (!checking && !ota.candidate) {
+      toast('没有可安装的新版本');
+      return;
+    }
+    state.otaAction = action;
+    updateDisabled();
+    try {
+      await post('/control', { action: action });
+      toast(checking ? '正在检查更新…' : '正在安装新版本…');
+      refresh(true);
+    } catch (error) {
+      toast(error.message || (checking ? '检查更新失败' : '安装失败'), 'error');
+    } finally {
+      state.otaAction = '';
+      updateDisabled();
+    }
+  }
+
   function validAddress(value) {
     var match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value);
     if (!match) return false;
@@ -1957,7 +2098,7 @@ details[open] summary .icon{transform:rotate(90deg)}
       });
       paintRange(input);
     });
-    [['light', 'light'], ['lightFollowsVoice', 'lightFollowsVoice']].forEach(function (pair) {
+    [['light', 'light'], ['lightFollowsVoice', 'lightFollowsVoice'], ['autoUpdate', 'autoUpdate']].forEach(function (pair) {
       el(pair[0]).addEventListener('change', function () {
         var value = el(pair[0]).checked ? 1 : 0;
         syncSwitches(pair[1], value);
@@ -1993,6 +2134,8 @@ details[open] summary .icon{transform:rotate(90deg)}
     el('apKeyToggle').addEventListener('click', toggleApKey);
     el('apSave').addEventListener('click', saveHotspot);
     el('scanBtn').addEventListener('click', scan);
+    el('otaCheckBtn').addEventListener('click', function () { runOtaAction('otaCheck'); });
+    el('otaInstallBtn').addEventListener('click', function () { runOtaAction('otaInstall'); });
     window.addEventListener('hashchange', route);
   }
   function syncSwitches(key, value) {
@@ -2048,10 +2191,28 @@ details[open] summary .icon{transform:rotate(90deg)}
         psramTotal: 16777216,
         psramFree: 12582912,
         flashBytes: 33554432,
+        version: '1.2.0',
+        project: 'DevKitC-Portable',
+        partition: 'ota_0',
+        otaPending: false,
+        ota: {
+          configured: true,
+          stage: 'idle',
+          progress: 0,
+          candidate: '',
+          badVersion: '',
+          lastCheck: '21:40:12',
+          result: '已是最新版本',
+          busy: false
+        },
         partitions: [
           { label: 'nvs', type: 'data/nvs', offset: 0x9000, used: 18432, total: 20480 },
-          { label: 'factory', type: 'app/factory', offset: 0x10000, used: 1234567, total: 8388608 },
-          { label: 'storage', type: 'data/fat', offset: 0x810000, used: 0, total: 25034752 }
+          { label: 'otadata', type: 'data/ota', offset: 0xE000, used: 128, total: 8192 },
+          { label: 'ota_0', type: 'app/ota_0', offset: 0x10000, used: 1234567, total: 8388608 },
+          { label: 'ota_1', type: 'app/ota_1', offset: 0x810000, used: 0, total: 8388608 },
+          { label: 'font', type: 'data/font', offset: 0x1010000, used: 245760, total: 10485760 },
+          { label: 'model', type: 'data/model', offset: 0x1A10000, used: 0, total: 3145728 },
+          { label: 'storage', type: 'data/fat', offset: 0x1D10000, used: 0, total: 3080192 }
         ],
         uptime: 8000,
         result: '已保存',
@@ -2072,7 +2233,8 @@ details[open] summary .icon{transform:rotate(90deg)}
           voice: 1,
           gatewayProtocol: 1,
           wifiEnabled: 1,
-          screenBrightness: 100
+          screenBrightness: 100,
+          autoUpdate: 1
         },
         settingLimits: {
           volume: 100,
@@ -2085,7 +2247,8 @@ details[open] summary .icon{transform:rotate(90deg)}
           voice: 1,
           gatewayProtocol: 1,
           wifiEnabled: 1,
-          screenBrightness: 100
+          screenBrightness: 100,
+          autoUpdate: 1
         }
       }
     };
@@ -2111,6 +2274,65 @@ details[open] summary .icon{transform:rotate(90deg)}
       el('mockbar').addEventListener('click', onMockBar);
       updateMockBar();
     }
+  }
+  function mockClock() {
+    var now = new Date();
+    var pad = function (value) { return (value < 10 ? '0' : '') + value; };
+    return pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
+  }
+  function mockOtaAction(action) {
+    var ota = mock.control.ota;
+    if (!mock.control.settings.wifiEnabled || !mock.control.ssid) throw new Error('Wi-Fi 未连接');
+    if (!ota.configured) throw new Error('未配置 OTA 下载账号');
+    if (ota.busy) throw new Error('设备忙，请稍候');
+    if (action === 'otaCheck') {
+      ota.stage = 'checking';
+      ota.busy = true;
+      ota.progress = 0;
+      ota.result = '正在检查更新…';
+      setTimeout(function () {
+        var next = mock.control.version === '1.3.0' ? '' : '1.3.0';
+        mock.control.otaPending = false;
+        ota.stage = 'idle';
+        ota.busy = false;
+        ota.progress = 0;
+        ota.candidate = next;
+        ota.lastCheck = mockClock();
+        ota.result = next ? '发现新版本 ' + next : '已是最新版本';
+      }, 1200);
+      return { action: 'otaCheck', ok: true };
+    }
+    if (!ota.candidate) throw new Error('没有可安装的新版本');
+    var nextVersion = ota.candidate;
+    ota.stage = 'downloading';
+    ota.busy = true;
+    ota.progress = 0;
+    ota.result = '正在下载 ' + nextVersion;
+    var progress = 0;
+    var timer = setInterval(function () {
+      progress = Math.min(100, progress + 10);
+      ota.progress = progress;
+      if (progress < 100) return;
+      clearInterval(timer);
+      ota.stage = 'verifying';
+      ota.result = '正在校验固件';
+      setTimeout(function () {
+        ota.stage = 'reboot';
+        ota.result = '固件已写入，设备即将重启';
+        setTimeout(function () {
+          mock.control.version = nextVersion;
+          mock.control.partition = mock.control.partition === 'ota_0' ? 'ota_1' : 'ota_0';
+          mock.control.otaPending = true;
+          ota.stage = 'idle';
+          ota.busy = false;
+          ota.progress = 0;
+          ota.candidate = '';
+          ota.lastCheck = mockClock();
+          ota.result = '已安装 ' + nextVersion + '，等待确认';
+        }, 1500);
+      }, 1200);
+    }, 300);
+    return { action: 'otaInstall', ok: true };
   }
   function updateMockBar() {
     if (!mock) return;
@@ -2169,6 +2391,9 @@ details[open] summary .icon{transform:rotate(90deg)}
     }
     if (route === '/control' && method === 'POST') {
       var body = JSON.parse((options && options.body) || '{}');
+      if (body.action === 'otaCheck' || body.action === 'otaInstall') {
+        return mockOtaAction(body.action);
+      }
       var nextId = String(++mock.id);
       if (mock.failNextSave) {
         mock.failNextSave = false;

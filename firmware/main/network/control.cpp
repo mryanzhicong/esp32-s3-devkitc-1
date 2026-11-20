@@ -10,6 +10,7 @@
 #include "diagnostics/resources.h"
 #include "display/screen.h"
 #include "network/network.h"
+#include "network/ota.h"
 #include "network/wifi.h"
 #include "voice/assistant.h"
 #include "cJSON.h"
@@ -177,6 +178,21 @@ esp_err_t Control::state(httpd_req_t *req) {
     cJSON_AddStringToObject(root, "ntpSource", AppSettings::NTP_SERVER);
     cJSON_AddStringToObject(root, "ntpLastSync", clock.lastNtp);
     cJSON_AddStringToObject(root, "voiceStatus", voice.message);
+    const auto firmware = OtaUpdater::status();
+    cJSON_AddStringToObject(root, "version", firmware.version);
+    cJSON_AddStringToObject(root, "project", firmware.project);
+    cJSON_AddStringToObject(root, "partition", firmware.partition);
+    cJSON_AddBoolToObject(root, "otaPending", firmware.pendingVerify);
+    if (auto *ota = cJSON_AddObjectToObject(root, "ota")) {
+      cJSON_AddBoolToObject(ota, "configured", firmware.configured);
+      cJSON_AddStringToObject(ota, "stage", firmware.stage);
+      cJSON_AddNumberToObject(ota, "progress", firmware.progress);
+      cJSON_AddStringToObject(ota, "candidate", firmware.candidate);
+      cJSON_AddStringToObject(ota, "badVersion", firmware.badVersion);
+      cJSON_AddStringToObject(ota, "lastCheck", firmware.lastCheck);
+      cJSON_AddStringToObject(ota, "result", firmware.result);
+      cJSON_AddBoolToObject(ota, "busy", firmware.busy);
+    }
     if (indoor.valid) {
       cJSON_AddNumberToObject(root, "temperatureC", indoor.temperature);
       cJSON_AddNumberToObject(root, "humidityPercent", indoor.humidity);
@@ -229,6 +245,28 @@ esp_err_t Control::state(httpd_req_t *req) {
 
 esp_err_t Control::command(httpd_req_t *req, const char *body) {
   cJSON *json = cJSON_Parse(body);
+  const auto *action = cJSON_GetObjectItemCaseSensitive(json, "action");
+  if (cJSON_IsString(action)) {
+    char name[16] = {};
+    snprintf(name, sizeof name, "%s", action->valuestring);
+    cJSON_Delete(json);
+    bool accepted = false;
+    if (!strcmp(name, "otaCheck"))
+      accepted = OtaUpdater::checkNow();
+    else if (!strcmp(name, "otaInstall"))
+      accepted = OtaUpdater::installNow();
+    else
+      return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "未知操作");
+    if (!accepted) {
+      httpd_resp_set_status(req, "409 Conflict");
+      return httpd_resp_sendstr(req, "设备忙碌、未联网或未配置下载账号");
+    }
+    char response[48];
+    snprintf(response, sizeof response, "{\"action\":\"%s\",\"ok\":true}", name);
+    httpd_resp_set_status(req, "202 Accepted");
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, response);
+  }
   const auto *key = cJSON_GetObjectItemCaseSensitive(json, "key");
   const auto *value = cJSON_GetObjectItemCaseSensitive(json, "value");
   const Settings::Descriptor *option = nullptr;

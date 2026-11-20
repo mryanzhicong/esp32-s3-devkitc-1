@@ -1,10 +1,12 @@
 #include "diagnostics/logging.h"
+#include "app/console_config.h"
 #include "app/controller.h"
 #include "core/helpers.h"
 #include "network/clock.h"
 #include "devices/sht41.h"
 #include "display/screen.h"
 #include "network/network.h"
+#include "network/ota.h"
 #include "audio/speaker.h"
 #include "audio/microphone.h"
 #include "voice/assistant.h"
@@ -43,8 +45,10 @@ extern "C" void app_main() {
   if (!startup.network) ESP_LOGE(LogTags::Boot, "Network initialization failed");
   if (!startup.speaker) ESP_LOGE(LogTags::Speaker, "Initialization failed");
   if (!startup.microphone) ESP_LOGE(LogTags::Microphone, "Initialization failed");
+  if (!OtaUpdater::begin()) ESP_LOGE(LogTags::Boot, "Firmware update initialization failed");
   startup.voice = VoiceAssistant::begin(AppController::voiceEnabled(), AppController::gatewayProtocol());
   Logging::startupSummary(startup);
+  if (!ConsoleConfig::begin()) ESP_LOGW(LogTags::Boot, "USB configuration console unavailable");
   AppController::finishBoot(Sensors::reading().connected, startup.network);
   uint32_t lastStackSample = uptime_ms() - 50000;
   for (;;) {
@@ -55,6 +59,7 @@ extern "C" void app_main() {
     VoiceAssistant::setNetworkConnected(NetworkServices::connected());
     VoiceAssistant::update(now);
     AppController::update();
+    OtaUpdater::update(now);
     if (now - lastStackSample >= 60000) {
       lastStackSample = now;
       DisplayDriver::logStackWatermarks();

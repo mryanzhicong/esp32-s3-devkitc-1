@@ -1,0 +1,806 @@
+#include "network/ota.h"
+#include "core/config.h"
+#include "core/helpers.h"
+#include "core/task_config.h"
+#include "diagnostics/logging.h"
+#include "display/screen.h"
+#include "network/network.h"
+#include "network/ota_manifest.h"
+#include "network/wifi.h"
+#include "cJSON.h"
+#include "esp_app_desc.h"
+#include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_app_format.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "mbedtls/base64.h"
+#include "nvs.h"
+#include "psa/crypto.h"
+#include <memory>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+namespace {
+constexpr char NvsNamespace[] = "ota";
+constexpr char NvsUserKey[] = "user";
+constexpr char NvsPasswordKey[] = "password";
+constexpr char NvsBadVersionKey[] = "bad-version";
+
+constexpr size_t UrlCapacity = 192;
+constexpr size_t AuthorizationCapacity = 192;
+constexpr size_t CredentialCapacity = 64;
+constexpr size_t ManifestBodyCapacity = 768;
+constexpr size_t ErrorCapacity = 64;
+constexpr uint32_t ReadBackChunk = 4096;
+
+// First check within one minute of the link coming up, then every six hours.
+constexpr uint32_t FirstCheckDelayMs = 20000;
+constexpr uint32_t CheckIntervalMs = 6 * 60 * 60 * 1000;
+// A new image is confirmed once the UI is up for a minute and the manifest was read.
+constexpr uint32_t ConfirmStableMs = 60000;
+constexpr uint32_t ConfirmDeadlineMs = 10 * 60 * 1000;
+
+enum class Stage : uint8_t { Idle, Checking, Downloading, Verifying, Reboot, Failed };
+enum class Request : uint8_t { None, Check, Install };
+
+const char *stageName(Stage stage) {
+  switch (stage) {
+    case Stage::Idle: return "idle";
+    case Stage::Checking: return "checking";
+    case Stage::Downloading: return "downloading";
+    case Stage::Verifying: return "verifying";
+    case Stage::Reboot: return "reboot";
+    case Stage::Failed: return "failed";
+  }
+  return "idle";
+}
+
+bool stageBusy(Stage stage) {
+  return stage == Stage::Checking || stage == Stage::Downloading || stage == Stage::Verifying;
+}
+
+struct Credentials {
+  char user[CredentialCapacity] = {};
+  char password[CredentialCapacity] = {};
+};
+
+struct Shared {
+  OtaStatus published;
+  OtaManifest::Fields candidate;  // valid while published.candidate is not empty
+  Credentials credentials;
+  Request request = Request::None;
+  bool ready = false;
+  bool pending = false;       // the running image waits for esp_ota_mark_app_valid_cancel_rollback()
+  bool manifestSeen = false;  // a manifest was fetched since boot, the confirmation requirement
+  bool configured = false;
+  bool autoUpdate = false;
+  bool idle = false;
+  bool firstCheckStarted = false;
+  uint32_t bootMs = 0;
+  uint32_t lastCheckMs = 0;
+};
+
+portMUX_TYPE stateLock = portMUX_INITIALIZER_UNLOCKED;
+Shared shared;
+SemaphoreHandle_t wake = nullptr;
+TaskHandle_t workerTask = nullptr;
+
+void copyText(char *out, size_t size, const char *text) {
+  if (!size) return;
+  const char *source = text ? text : "";
+  const size_t length = strnlen(source, size - 1);
+  memcpy(out, source, length);
+  out[length] = '\0';
+}
+
+void localTime(char *out, size_t size) {
+  const time_t now = ::time(nullptr);
+  struct tm local{};
+  if (!localtime_r(&now, &local) || local.tm_year + 1900 < 2020) {
+    copyText(out, size, "--:--:--");
+    return;
+  }
+  snprintf(out, size, "%02d:%02d:%02d", local.tm_hour, local.tm_min, local.tm_sec);
+}
+
+void publishStage(Stage stage, const char *result = nullptr) {
+  portENTER_CRITICAL(&stateLock);
+  copyText(shared.published.stage, sizeof shared.published.stage, stageName(stage));
+  shared.published.busy = stageBusy(stage);
+  shared.published.progress = 0;
+  if (result) copyText(shared.published.result, sizeof shared.published.result, result);
+  portEXIT_CRITICAL(&stateLock);
+}
+
+void publishProgress(uint8_t percent) {
+  portENTER_CRITICAL(&stateLock);
+  shared.published.progress = percent;
+  portEXIT_CRITICAL(&stateLock);
+}
+
+bool fail(char *error, size_t size, const char *message) {
+  copyText(error, size, message);
+  return false;
+}
+
+bool readStoredString(const char *key, char *out, size_t size) {
+  nvs_handle_t handle;
+  if (nvs_open(NvsNamespace, NVS_READONLY, &handle) != ESP_OK) return false;
+  size_t length = size;
+  const esp_err_t err = nvs_get_str(handle, key, out, &length);
+  nvs_close(handle);
+  return err == ESP_OK && out[0];
+}
+
+bool storeString(const char *key, const char *value) {
+  nvs_handle_t handle;
+  if (nvs_open(NvsNamespace, NVS_READWRITE, &handle) != ESP_OK) return false;
+  const esp_err_t written = nvs_set_str(handle, key, value);
+  const esp_err_t committed = written == ESP_OK ? nvs_commit(handle) : written;
+  nvs_close(handle);
+  return written == ESP_OK && committed == ESP_OK;
+}
+
+bool eraseKey(const char *key) {
+  nvs_handle_t handle;
+  if (nvs_open(NvsNamespace, NVS_READWRITE, &handle) != ESP_OK) return false;
+  const esp_err_t erased = nvs_erase_key(handle, key);
+  const bool present = erased == ESP_OK || erased == ESP_ERR_NVS_NOT_FOUND;
+  const esp_err_t committed = present ? nvs_commit(handle) : erased;
+  nvs_close(handle);
+  return present && committed == ESP_OK;
+}
+
+void recordBadVersion(const char *version) {
+  if (!version || !version[0]) return;
+  storeString(NvsBadVersionKey, version);
+  portENTER_CRITICAL(&stateLock);
+  copyText(shared.published.badVersion, sizeof shared.published.badVersion, version);
+  portEXIT_CRITICAL(&stateLock);
+  ESP_LOGW(LogTags::Ota, "Version %s was rolled back and will be skipped", version);
+}
+
+void inspectRollback(const esp_app_desc_t &running) {
+  const esp_partition_t *other = esp_ota_get_next_update_partition(nullptr);
+  if (!other) return;
+  esp_ota_img_states_t state{};
+  if (esp_ota_get_state_partition(other, &state) != ESP_OK) return;
+  if (state != ESP_OTA_IMG_ABORTED && state != ESP_OTA_IMG_INVALID) return;
+  esp_app_desc_t description{};
+  if (esp_ota_get_partition_description(other, &description) != ESP_OK) return;
+  if (!description.version[0] || OtaManifest::sameVersion(description.version, running.version)) return;
+  recordBadVersion(description.version);
+}
+
+void loadIdentity() {
+  const auto *description = esp_app_get_description();
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  portENTER_CRITICAL(&stateLock);
+  copyText(shared.published.version, sizeof shared.published.version, description->version);
+  copyText(shared.published.project, sizeof shared.published.project, description->project_name);
+  copyText(shared.published.partition, sizeof shared.published.partition,
+           running ? running->label : "");
+  portEXIT_CRITICAL(&stateLock);
+}
+
+bool loadCredentials(Credentials &credentials) {
+  memset(&credentials, 0, sizeof credentials);
+  const bool stored = readStoredString(NvsUserKey, credentials.user, sizeof credentials.user) &&
+                      readStoredString(NvsPasswordKey, credentials.password, sizeof credentials.password);
+  if (!stored) {
+    copyText(credentials.user, sizeof credentials.user, FirmwareConfig::OTA_USERNAME);
+    copyText(credentials.password, sizeof credentials.password, FirmwareConfig::OTA_PASSWORD);
+  }
+  return credentials.user[0] && credentials.password[0];
+}
+
+bool buildAuthorization(char *out, size_t size) {
+  Credentials credentials;
+  portENTER_CRITICAL(&stateLock);
+  credentials = shared.credentials;
+  portEXIT_CRITICAL(&stateLock);
+  if (!credentials.user[0] || !credentials.password[0]) return false;
+  char pair[2 * CredentialCapacity + 1] = {};
+  const int length = snprintf(pair, sizeof pair, "%s:%s", credentials.user, credentials.password);
+  if (length <= 0 || static_cast<size_t>(length) >= sizeof pair) return false;
+  unsigned char encoded[4 * CredentialCapacity] = {};
+  size_t encodedLength = 0;
+  if (mbedtls_base64_encode(encoded, sizeof encoded, &encodedLength,
+                            reinterpret_cast<const unsigned char *>(pair), length) != 0)
+    return false;
+  const int written = snprintf(out, size, "Basic %.*s", static_cast<int>(encodedLength), encoded);
+  return written > 0 && static_cast<size_t>(written) < size;
+}
+
+bool parseManifest(const char *body, OtaManifest::Fields &fields, char *error, size_t errorSize) {
+  cJSON *json = cJSON_Parse(body);
+  if (!json) return fail(error, errorSize, "清单不是有效 JSON");
+  const auto copyString = [](const cJSON *item, char *out, size_t size) {
+    if (!cJSON_IsString(item)) return false;
+    const size_t length = strlen(item->valuestring);
+    if (length + 1 > size) return false;
+    memcpy(out, item->valuestring, length + 1);
+    return true;
+  };
+  const cJSON *board = cJSON_GetObjectItemCaseSensitive(json, "board");
+  const cJSON *project = cJSON_GetObjectItemCaseSensitive(json, "project");
+  const cJSON *version = cJSON_GetObjectItemCaseSensitive(json, "version");
+  const cJSON *image = cJSON_GetObjectItemCaseSensitive(json, "image");
+  const cJSON *size = cJSON_GetObjectItemCaseSensitive(json, "size");
+  const cJSON *sha256 = cJSON_GetObjectItemCaseSensitive(json, "sha256");
+  bool ok = copyString(board, fields.board, sizeof fields.board);
+  ok = ok && copyString(project, fields.project, sizeof fields.project);
+  ok = ok && copyString(version, fields.version, sizeof fields.version);
+  ok = ok && copyString(image, fields.image, sizeof fields.image);
+  ok = ok && copyString(sha256, fields.sha256, sizeof fields.sha256);
+  ok = ok && cJSON_IsNumber(size) && size->valuedouble == size->valueint &&
+       size->valueint > 0 && static_cast<double>(static_cast<uint32_t>(size->valueint)) == size->valuedouble;
+  if (ok) fields.size = static_cast<uint32_t>(size->valueint);
+  if (!ok) {
+    cJSON_Delete(json);
+    return fail(error, errorSize, "清单字段缺失或超长");
+  }
+  if (!OtaManifest::equal(fields.board, FirmwareConfig::BOARD)) {
+    cJSON_Delete(json);
+    return fail(error, errorSize, "清单不是本型号固件");
+  }
+  if (!OtaManifest::equal(fields.project, esp_app_get_description()->project_name)) {
+    cJSON_Delete(json);
+    return fail(error, errorSize, "清单不是本工程固件");
+  }
+  if (!fields.version[0] || !OtaManifest::validImageName(fields.image) ||
+      !OtaManifest::validSha256(fields.sha256)) {
+    cJSON_Delete(json);
+    return fail(error, errorSize, "清单的版本、镜像名或摘要无效");
+  }
+  const esp_partition_t *slot = esp_ota_get_next_update_partition(nullptr);
+  if (!slot || !OtaManifest::acceptableSize(fields.size, slot->size)) {
+    cJSON_Delete(json);
+    return fail(error, errorSize, "镜像大小超出可用分区");
+  }
+  cJSON_Delete(json);
+  return true;
+}
+
+bool httpGetManifest(OtaManifest::Fields &fields, char *error, size_t errorSize) {
+  if (strncmp(FirmwareConfig::FIRMWARE_URL, "https://", 8) != 0)
+    return fail(error, errorSize, "清单地址必须使用 HTTPS");
+  esp_http_client_config_t config = {};
+  config.url = FirmwareConfig::FIRMWARE_URL;
+  config.crt_bundle_attach = esp_crt_bundle_attach;
+  config.timeout_ms = 15000;
+  config.disable_auto_redirect = true;
+  config.buffer_size = 512;
+  config.buffer_size_tx = 512;
+  esp_http_client_handle_t client = esp_http_client_init(&config);
+  if (!client) return fail(error, errorSize, "内存不足");
+  char authorization[AuthorizationCapacity] = {};
+  if (buildAuthorization(authorization, sizeof authorization))
+    esp_http_client_set_header(client, "Authorization", authorization);
+  esp_http_client_set_header(client, "Accept", "application/json");
+  char body[ManifestBodyCapacity] = {};
+  size_t used = 0;
+  bool opened = false;
+  int status = 0;
+  int64_t contentLength = -1;
+  const esp_err_t openError = esp_http_client_open(client, 0);
+  if (openError == ESP_OK) {
+    contentLength = esp_http_client_fetch_headers(client);
+    status = esp_http_client_get_status_code(client);
+    opened = true;
+  }
+  if (!opened) {
+    snprintf(error, errorSize, "连接清单失败：%s", esp_err_to_name(openError));
+    esp_http_client_cleanup(client);
+    return false;
+  }
+  if (status == 401 || status == 403) {
+    esp_http_client_cleanup(client);
+    return fail(error, errorSize, "下载账号被拒绝");
+  }
+  if (status != 200) {
+    esp_http_client_cleanup(client);
+    snprintf(error, errorSize, "清单返回 HTTP %d", status);
+    return false;
+  }
+  if (contentLength <= 0 || contentLength >= static_cast<int64_t>(ManifestBodyCapacity)) {
+    esp_http_client_cleanup(client);
+    return fail(error, errorSize, "清单大小异常");
+  }
+  while (used + 1 < sizeof body) {
+    const int bytes = esp_http_client_read(client, body + used, sizeof body - 1 - used);
+    if (bytes <= 0) break;
+    used += bytes;
+  }
+  const bool complete = esp_http_client_is_complete_data_received(client);
+  esp_http_client_cleanup(client);
+  if (!complete || used != static_cast<size_t>(contentLength))
+    return fail(error, errorSize, "清单下载不完整");
+  body[used] = 0;
+  return parseManifest(body, fields, error, errorSize);
+}
+
+bool partitionDigest(const esp_partition_t *slot, uint32_t length, char hex[OtaManifest::Sha256Capacity]) {
+  uint8_t *buffer =
+      static_cast<uint8_t *>(heap_caps_malloc(ReadBackChunk, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!buffer) buffer = static_cast<uint8_t *>(heap_caps_malloc(ReadBackChunk, MALLOC_CAP_8BIT));
+  if (!buffer) return false;
+  bool ok = psa_crypto_init() == PSA_SUCCESS;
+  psa_hash_operation_t operation = PSA_HASH_OPERATION_INIT;
+  if (ok) ok = psa_hash_setup(&operation, PSA_ALG_SHA_256) == PSA_SUCCESS;
+  uint32_t offset = 0;
+  while (ok && offset < length) {
+    uint32_t chunk = length - offset;
+    if (chunk > ReadBackChunk) chunk = ReadBackChunk;
+    if (esp_partition_read(slot, offset, buffer, chunk) != ESP_OK) {
+      ok = false;
+      break;
+    }
+    ok = psa_hash_update(&operation, buffer, chunk) == PSA_SUCCESS;
+    offset += chunk;
+  }
+  uint8_t digest[32] = {};
+  size_t digestLength = 0;
+  if (ok)
+    ok = psa_hash_finish(&operation, digest, sizeof digest, &digestLength) == PSA_SUCCESS &&
+         digestLength == sizeof digest;
+  if (!ok) psa_hash_abort(&operation);
+  free(buffer);
+  if (!ok) return false;
+  return OtaManifest::formatDigest(digest, hex);
+}
+
+bool downloadImage(const char *url, const esp_partition_t *slot, const OtaManifest::Fields &fields,
+                   char *error, size_t errorSize) {
+  if (strncmp(url, "https://", 8) != 0)
+    return fail(error, errorSize, "固件下载地址必须使用 HTTPS");
+  char authorization[AuthorizationCapacity] = {};
+  if (!buildAuthorization(authorization, sizeof authorization))
+    return fail(error, errorSize, "下载账号无效");
+
+  esp_http_client_config_t config = {};
+  config.url = url;
+  config.crt_bundle_attach = esp_crt_bundle_attach;
+  config.timeout_ms = 30000;
+  config.buffer_size = ReadBackChunk;
+  config.buffer_size_tx = 512;
+  config.disable_auto_redirect = true;
+  const std::unique_ptr<esp_http_client, decltype(&esp_http_client_cleanup)> client(
+      esp_http_client_init(&config), esp_http_client_cleanup);
+  if (!client) return fail(error, errorSize, "内存不足");
+  if (esp_http_client_set_header(client.get(), "Authorization", authorization) != ESP_OK)
+    return fail(error, errorSize, "无法设置下载凭据");
+  const esp_err_t opened = esp_http_client_open(client.get(), 0);
+  if (opened != ESP_OK) {
+    snprintf(error, errorSize, "开始下载失败：%s", esp_err_to_name(opened));
+    return false;
+  }
+
+  // Handle the original response directly. Never issue a request to Location.
+  const int64_t contentLength = esp_http_client_fetch_headers(client.get());
+  const int status = esp_http_client_get_status_code(client.get());
+  if (status >= 300 && status < 400)
+    return fail(error, errorSize, "下载地址被重定向，已拒绝");
+  if (status == 401 || status == 403)
+    return fail(error, errorSize, "下载账号被拒绝");
+  if (status != 200) {
+    snprintf(error, errorSize, "镜像返回 HTTP %d", status);
+    return false;
+  }
+  if (contentLength != fields.size)
+    return fail(error, errorSize, "镜像大小与清单不符");
+
+  const std::unique_ptr<char, decltype(&free)> buffer(
+      static_cast<char *>(heap_caps_malloc(ReadBackChunk, MALLOC_CAP_8BIT)), free);
+  if (!buffer) return fail(error, errorSize, "内存不足");
+  constexpr int DescriptionOffset = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
+  constexpr int HeaderLength = DescriptionOffset + sizeof(esp_app_desc_t);
+  static_assert(HeaderLength <= ReadBackChunk);
+  if (fields.size < HeaderLength ||
+      esp_http_client_read_response(client.get(), buffer.get(), HeaderLength) != HeaderLength)
+    return fail(error, errorSize, "读取镜像头失败");
+
+  esp_app_desc_t description = {};
+  memcpy(&description, buffer.get() + DescriptionOffset, sizeof description);
+  if (static_cast<uint8_t>(buffer.get()[0]) != ESP_IMAGE_HEADER_MAGIC ||
+      description.magic_word != ESP_APP_DESC_MAGIC_WORD)
+    return fail(error, errorSize, "镜像头无效");
+  if (strncmp(description.project_name, fields.project, sizeof description.project_name) != 0)
+    return fail(error, errorSize, "镜像工程名不匹配");
+  if (strncmp(description.version, fields.version, sizeof description.version) != 0)
+    return fail(error, errorSize, "镜像版本与清单不符");
+
+  esp_ota_handle_t handle = 0;
+  esp_err_t result = esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &handle);
+  if (result != ESP_OK) {
+    snprintf(error, errorSize, "无法打开目标分区：%s", esp_err_to_name(result));
+    return false;
+  }
+  result = esp_ota_write(handle, buffer.get(), HeaderLength);
+  uint32_t written = HeaderLength;
+  while (result == ESP_OK && written < fields.size) {
+    const uint32_t remaining = fields.size - written;
+    const int received = esp_http_client_read(client.get(), buffer.get(),
+                                              remaining < ReadBackChunk ? remaining : ReadBackChunk);
+    if (received <= 0) break;
+    result = esp_ota_write(handle, buffer.get(), received);
+    if (result != ESP_OK) break;
+    written += received;
+    publishProgress(static_cast<uint8_t>(written * 100u / fields.size));
+    vTaskDelay(1);
+  }
+  if (result != ESP_OK) {
+    esp_ota_abort(handle);
+    snprintf(error, errorSize, "写入固件失败：%s", esp_err_to_name(result));
+    return false;
+  }
+  if (written != fields.size || !esp_http_client_is_complete_data_received(client.get())) {
+    esp_ota_abort(handle);
+    return fail(error, errorSize, "下载不完整");
+  }
+
+  result = esp_ota_end(handle);
+  if (result != ESP_OK) {
+    snprintf(error, errorSize, "镜像验证失败：%s", esp_err_to_name(result));
+    return false;
+  }
+  return true;
+}
+
+bool installImage(const OtaManifest::Fields &fields, char *error, size_t errorSize) {
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  const esp_partition_t *slot = esp_ota_get_next_update_partition(nullptr);
+  if (!slot) return fail(error, errorSize, "找不到可写入的 OTA 分区");
+  if (running && slot->address == running->address) return fail(error, errorSize, "目标分区正在运行");
+  if (!OtaManifest::acceptableSize(fields.size, slot->size))
+    return fail(error, errorSize, "镜像大小超出目标分区");
+  char url[UrlCapacity] = {};
+  if (!OtaManifest::imageUrl(FirmwareConfig::FIRMWARE_URL, fields.image, url, sizeof url))
+    return fail(error, errorSize, "镜像名无效");
+
+  publishStage(Stage::Downloading, "正在下载固件");
+  if (!downloadImage(url, slot, fields, error, errorSize)) return false;
+
+  publishStage(Stage::Verifying, "正在校验固件");
+  char digest[OtaManifest::Sha256Capacity] = {};
+  if (!partitionDigest(slot, fields.size, digest))
+    return fail(error, errorSize, "回读固件失败");
+  if (!OtaManifest::equal(digest, fields.sha256))
+    return fail(error, errorSize, "SHA-256 与清单不符");
+
+  const esp_err_t switched = esp_ota_set_boot_partition(slot);
+  if (switched != ESP_OK) {
+    snprintf(error, errorSize, "切换启动分区失败：%s", esp_err_to_name(switched));
+    return false;
+  }
+  publishStage(Stage::Reboot, "固件已写入，正在重启");
+  ESP_LOGI(LogTags::Ota, "Installed %s on <%s>", fields.version, slot->label);
+  portENTER_CRITICAL(&stateLock);
+  memset(&shared.candidate, 0, sizeof shared.candidate);
+  shared.published.candidate[0] = 0;
+  copyText(shared.published.result, sizeof shared.published.result, "固件已更新，正在重启");
+  portEXIT_CRITICAL(&stateLock);
+  vTaskDelay(pdMS_TO_TICKS(800));
+  esp_restart();
+  return true;
+}
+
+void clearCandidate() {
+  portENTER_CRITICAL(&stateLock);
+  memset(&shared.candidate, 0, sizeof shared.candidate);
+  shared.published.candidate[0] = 0;
+  portEXIT_CRITICAL(&stateLock);
+}
+
+void storeCandidate(const OtaManifest::Fields &fields) {
+  char result[64] = {};
+  snprintf(result, sizeof result, "发现新版本 %s", fields.version);
+  portENTER_CRITICAL(&stateLock);
+  shared.candidate = fields;
+  copyText(shared.published.candidate, sizeof shared.published.candidate, fields.version);
+  copyText(shared.published.result, sizeof shared.published.result, result);
+  portEXIT_CRITICAL(&stateLock);
+}
+
+void runInstall();
+
+void runCheck(bool thenInstall) {
+  publishStage(Stage::Checking, "正在检查更新");
+  OtaManifest::Fields fields;
+  char error[ErrorCapacity] = {};
+  const bool fetched = httpGetManifest(fields, error, sizeof error);
+  char checked[16] = {};
+  localTime(checked, sizeof checked);
+  portENTER_CRITICAL(&stateLock);
+  copyText(shared.published.lastCheck, sizeof shared.published.lastCheck, checked);
+  shared.lastCheckMs = uptime_ms();
+  if (fetched) shared.manifestSeen = true;
+  portEXIT_CRITICAL(&stateLock);
+  if (!fetched) {
+    clearCandidate();
+    ESP_LOGW(LogTags::Ota, "Manifest check failed: %s", error);
+    publishStage(Stage::Failed, error);
+    return;
+  }
+  char running[32] = {};
+  char bad[32] = {};
+  portENTER_CRITICAL(&stateLock);
+  copyText(running, sizeof running, shared.published.version);
+  copyText(bad, sizeof bad, shared.published.badVersion);
+  portEXIT_CRITICAL(&stateLock);
+  if (OtaManifest::sameVersion(fields.version, running)) {
+    clearCandidate();
+    publishStage(Stage::Idle, "已是最新版本");
+    return;
+  }
+  if (bad[0] && OtaManifest::sameVersion(fields.version, bad)) {
+    clearCandidate();
+    publishStage(Stage::Idle, "跳过已知问题版本");
+    return;
+  }
+  storeCandidate(fields);
+  if (thenInstall) runInstall();
+  else publishStage(Stage::Idle);
+}
+
+void runInstall() {
+  OtaManifest::Fields fields;
+  portENTER_CRITICAL(&stateLock);
+  fields = shared.candidate;
+  const bool ready = shared.published.candidate[0] != 0;
+  portEXIT_CRITICAL(&stateLock);
+  if (!ready) {
+    publishStage(Stage::Idle, "没有可安装的版本");
+    return;
+  }
+  char error[ErrorCapacity] = {};
+  if (!installImage(fields, error, sizeof error)) {
+    ESP_LOGE(LogTags::Ota, "Install failed: %s", error);
+    publishStage(Stage::Failed, error);
+    // Do not retry the same image on every loop; the next scheduled check decides.
+    clearCandidate();
+    portENTER_CRITICAL(&stateLock);
+    shared.lastCheckMs = uptime_ms();
+    portEXIT_CRITICAL(&stateLock);
+  }
+}
+
+void worker(void *) {
+  for (;;) {
+    xSemaphoreTake(wake, pdMS_TO_TICKS(500));
+    Request request = Request::None;
+    portENTER_CRITICAL(&stateLock);
+    request = shared.request;
+    shared.request = Request::None;
+    portEXIT_CRITICAL(&stateLock);
+    if (request == Request::None) continue;
+    if (request == Request::Check) {
+      runCheck(false);
+    } else {
+      runCheck(true);
+    }
+  }
+}
+
+bool requestUpdate(Request request) {
+  const bool connected = NetworkServices::connected();
+  portENTER_CRITICAL(&stateLock);
+  const bool accepted =
+      shared.ready && shared.configured && connected && !shared.published.busy;
+  if (accepted) shared.request = request;
+  portEXIT_CRITICAL(&stateLock);
+  if (accepted) xSemaphoreGive(wake);
+  return accepted;
+}
+
+void confirmPending(uint32_t now) {
+  bool pending = false;
+  bool seen = false;
+  portENTER_CRITICAL(&stateLock);
+  pending = shared.pending;
+  seen = shared.manifestSeen;
+  portEXIT_CRITICAL(&stateLock);
+  if (!pending) return;
+  const uint32_t elapsed = now - shared.bootMs;
+  if (elapsed >= ConfirmStableMs && seen && DisplayDriver::ready()) {
+    if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+      portENTER_CRITICAL(&stateLock);
+      shared.pending = false;
+      shared.published.pendingVerify = false;
+      copyText(shared.published.result, sizeof shared.published.result, "新固件已确认");
+      portEXIT_CRITICAL(&stateLock);
+      ESP_LOGI(LogTags::Ota, "New image confirmed");
+    } else {
+      ESP_LOGW(LogTags::Ota, "Rollback confirmation failed");
+    }
+    return;
+  }
+  if (elapsed < ConfirmDeadlineMs) return;
+  char networks[1][33] = {};
+  if (!WifiManager::savedNetworks(networks, 1)) return;
+  ESP_LOGW(LogTags::Ota, "New image was not confirmed in %u ms; restarting to roll back",
+           static_cast<unsigned>(ConfirmDeadlineMs));
+  publishStage(Stage::Reboot, "新固件未确认，正在回滚");
+  vTaskDelay(pdMS_TO_TICKS(200));
+  esp_restart();
+}
+}  // namespace
+
+bool OtaUpdater::begin() {
+  if (shared.ready) return true;
+  shared.bootMs = uptime_ms();
+  loadIdentity();
+  const auto *description = esp_app_get_description();
+  Credentials credentials;
+  const bool loaded = loadCredentials(credentials);
+  portENTER_CRITICAL(&stateLock);
+  shared.credentials = credentials;
+  shared.configured = loaded && FirmwareConfig::FIRMWARE_URL[0] != 0;
+  shared.published.configured = shared.configured;
+  portEXIT_CRITICAL(&stateLock);
+  char bad[sizeof shared.published.badVersion] = {};
+  if (readStoredString(NvsBadVersionKey, bad, sizeof bad)) {
+    portENTER_CRITICAL(&stateLock);
+    copyText(shared.published.badVersion, sizeof shared.published.badVersion, bad);
+    portEXIT_CRITICAL(&stateLock);
+  }
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  esp_ota_img_states_t state{};
+  const bool pending = esp_ota_get_state_partition(running, &state) == ESP_OK &&
+                       state == ESP_OTA_IMG_PENDING_VERIFY;
+  inspectRollback(*description);
+  portENTER_CRITICAL(&stateLock);
+  shared.pending = pending;
+  shared.published.pendingVerify = pending;
+  if (pending) copyText(shared.published.result, sizeof shared.published.result, "新固件待确认");
+  portEXIT_CRITICAL(&stateLock);
+  if (pending) ESP_LOGI(LogTags::Ota, "Running image is pending confirmation");
+  wake = xSemaphoreCreateBinary();
+  if (!wake) return false;
+  const bool started =
+      xTaskCreate(worker, "ota", TaskConfig::OTA_STACK, nullptr, TaskConfig::OTA_PRIORITY,
+                  &workerTask) == pdPASS;
+  portENTER_CRITICAL(&stateLock);
+  shared.ready = started;
+  portEXIT_CRITICAL(&stateLock);
+  if (!started) {
+    ESP_LOGE(LogTags::Ota, "Update task creation failed");
+    return false;
+  }
+  char partition[12] = {};
+  portENTER_CRITICAL(&stateLock);
+  copyText(partition, sizeof partition, shared.published.partition);
+  portEXIT_CRITICAL(&stateLock);
+  ESP_LOGI(LogTags::Ota, "Version %s on <%s>, credentials %s", description->version, partition,
+           shared.configured ? "ready" : "missing");
+  return true;
+}
+
+void OtaUpdater::update(uint32_t now) {
+  if (!shared.ready) return;
+  confirmPending(now);
+  bool configured = false;
+  portENTER_CRITICAL(&stateLock);
+  configured = shared.configured;
+  portEXIT_CRITICAL(&stateLock);
+  const bool connected = NetworkServices::connected();
+  if (configured && connected) {
+    bool due = false;
+    portENTER_CRITICAL(&stateLock);
+    if (!shared.firstCheckStarted) {
+      if (now - shared.bootMs >= FirstCheckDelayMs) {
+        shared.firstCheckStarted = true;
+        due = true;
+      }
+    } else if (now - shared.lastCheckMs >= CheckIntervalMs) {
+      shared.lastCheckMs = now;
+      due = true;
+    }
+    portEXIT_CRITICAL(&stateLock);
+    if (due) requestUpdate(Request::Check);
+  }
+  bool autoUpdate = false;
+  bool idle = false;
+  bool candidate = false;
+  bool active = false;
+  bool pending = false;
+  Request pendingRequest = Request::None;
+  portENTER_CRITICAL(&stateLock);
+  autoUpdate = shared.autoUpdate;
+  idle = shared.idle;
+  candidate = shared.published.candidate[0] != 0;
+  active = shared.published.busy;
+  pending = shared.pending;
+  pendingRequest = shared.request;
+  portEXIT_CRITICAL(&stateLock);
+  if (autoUpdate && idle && candidate && !active && !pending && connected &&
+      pendingRequest == Request::None)
+    requestUpdate(Request::Install);
+}
+
+OtaStatus OtaUpdater::status() {
+  OtaStatus copy;
+  portENTER_CRITICAL(&stateLock);
+  copy = shared.published;
+  portEXIT_CRITICAL(&stateLock);
+  return copy;
+}
+
+bool OtaUpdater::busy() {
+  portENTER_CRITICAL(&stateLock);
+  const bool active = shared.published.busy;
+  portEXIT_CRITICAL(&stateLock);
+  return active;
+}
+
+bool OtaUpdater::pendingVerify() {
+  portENTER_CRITICAL(&stateLock);
+  const bool pending = shared.pending;
+  portEXIT_CRITICAL(&stateLock);
+  return pending;
+}
+
+bool OtaUpdater::checkNow() { return requestUpdate(Request::Check); }
+
+bool OtaUpdater::installNow() { return requestUpdate(Request::Install); }
+
+void OtaUpdater::setIdle(bool idle) {
+  portENTER_CRITICAL(&stateLock);
+  shared.idle = idle;
+  portEXIT_CRITICAL(&stateLock);
+}
+
+void OtaUpdater::setAutoUpdate(bool enabled) {
+  portENTER_CRITICAL(&stateLock);
+  shared.autoUpdate = enabled;
+  portEXIT_CRITICAL(&stateLock);
+}
+
+bool OtaUpdater::saveCredentials(const char *username, const char *password) {
+  if (!username || !password) return false;
+  const size_t userLength = strlen(username);
+  const size_t passwordLength = strlen(password);
+  if (userLength == 0 || userLength + 1 > CredentialCapacity || passwordLength == 0 ||
+      passwordLength + 1 > CredentialCapacity)
+    return false;
+  for (size_t i = 0; i < userLength; ++i)
+    if (username[i] < 32 || username[i] > 126) return false;
+  for (size_t i = 0; i < passwordLength; ++i)
+    if (password[i] < 32 || password[i] > 126) return false;
+  if (!storeString(NvsUserKey, username) || !storeString(NvsPasswordKey, password)) return false;
+  portENTER_CRITICAL(&stateLock);
+  copyText(shared.credentials.user, sizeof shared.credentials.user, username);
+  copyText(shared.credentials.password, sizeof shared.credentials.password, password);
+  shared.configured = FirmwareConfig::FIRMWARE_URL[0] != 0;
+  shared.published.configured = shared.configured;
+  portEXIT_CRITICAL(&stateLock);
+  return true;
+}
+
+bool OtaUpdater::clearCredentials() {
+  const bool erased = eraseKey(NvsUserKey);
+  eraseKey(NvsPasswordKey);
+  Credentials credentials;
+  const bool fallback = loadCredentials(credentials);
+  portENTER_CRITICAL(&stateLock);
+  shared.credentials = credentials;
+  shared.configured = fallback && FirmwareConfig::FIRMWARE_URL[0] != 0;
+  shared.published.configured = shared.configured;
+  portEXIT_CRITICAL(&stateLock);
+  return erased;
+}
+
+bool OtaUpdater::credentialsConfigured() {
+  portENTER_CRITICAL(&stateLock);
+  const bool configured = shared.configured;
+  portEXIT_CRITICAL(&stateLock);
+  return configured;
+}

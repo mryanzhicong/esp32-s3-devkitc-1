@@ -260,6 +260,58 @@ void View::connection(const char *ssid, const char *address, const char *qrPaylo
   }
 }
 
+void View::device(const Firmware &firmware, Status status) {
+  const bool newPage = page_ != Page::Device;
+  if (newPage) {
+    start(Page::Device);
+    label(screen_, 12, 26, 216, fonts_.title, Text, "设备与更新");
+    firmwareVersion_ = label(screen_, 12, 58, 216, fonts_.subtitle, Accent, "");
+    firmwarePartition_ = label(screen_, 12, 84, 216, fonts_.body, Text, "");
+    firmwareState_ = label(screen_, 12, 106, 216, fonts_.body, Text, "");
+    firmwareCheck_ = label(screen_, 12, 130, 216, fonts_.body, Secondary, "");
+    firmwareResult_ = label(screen_, 12, 150, 216, fonts_.body, Secondary, "");
+    lv_label_set_long_mode(firmwareResult_, LV_LABEL_LONG_DOT);
+    firmwareBar_ = lv_bar_create(screen_);
+    lv_obj_set_pos(firmwareBar_, 12, 180);
+    lv_obj_set_size(firmwareBar_, 216, 8);
+    lv_bar_set_range(firmwareBar_, 0, 100);
+    lv_obj_set_style_bg_color(firmwareBar_, lv_color_hex(Track), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(firmwareBar_, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(firmwareBar_, lv_color_hex(Accent), LV_PART_INDICATOR);
+    lv_obj_set_style_radius(firmwareBar_, 4, LV_PART_MAIN);
+    lv_obj_set_style_radius(firmwareBar_, 4, LV_PART_INDICATOR);
+    lv_obj_remove_flag(firmwareBar_, LV_OBJ_FLAG_CLICKABLE);
+    firmwareHint_ = label(screen_, 12, 200, 216, fonts_.body, Accent, "");
+  }
+  statusBar(status);
+  char line[64];
+  std::snprintf(line, sizeof(line), "版本 %s",
+                firmware.version && *firmware.version ? firmware.version : "—");
+  updateText(firmwareVersion_, line);
+  std::snprintf(line, sizeof(line), "运行分区 %s%s",
+                firmware.partition && *firmware.partition ? firmware.partition : "—",
+                firmware.pendingVerify ? " · 待确认" : "");
+  updateText(firmwarePartition_, line);
+  if (firmware.busy) {
+    std::snprintf(line, sizeof(line), "%s", firmware.stage ? firmware.stage : "正在更新");
+  } else if (firmware.skipVersion && *firmware.skipVersion) {
+    std::snprintf(line, sizeof(line), "已跳过 %s", firmware.skipVersion);
+  } else if (firmware.candidate && *firmware.candidate) {
+    std::snprintf(line, sizeof(line), "服务器新版本 %s", firmware.candidate);
+  } else {
+    std::snprintf(line, sizeof(line), "服务器版本 —");
+  }
+  updateText(firmwareState_, line);
+  std::snprintf(line, sizeof(line), "上次检查 %s",
+                firmware.check && *firmware.check ? firmware.check : "从未");
+  updateText(firmwareCheck_, line);
+  updateText(firmwareResult_, firmware.result ? firmware.result : "");
+  lv_obj_set_flag(firmwareBar_, LV_OBJ_FLAG_HIDDEN, !firmware.busy);
+  if (firmware.busy)
+    lv_bar_set_value(firmwareBar_, std::min<unsigned>(firmware.progress, 100), LV_ANIM_OFF);
+  updateText(firmwareHint_, firmware.busy ? "" : (firmware.hint ? firmware.hint : ""));
+}
+
 void View::showReplyPage(std::size_t start) {
   replyPageStart_ = start;
   std::size_t end = start;

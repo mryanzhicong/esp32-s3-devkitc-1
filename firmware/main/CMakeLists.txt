@@ -18,13 +18,13 @@ endif()
 
 idf_component_register(
     SRCS "app_main.cpp"
-         "app/controller.cpp" "app/settings.cpp"
+         "app/controller.cpp" "app/settings.cpp" "app/console_config.cpp"
          "display/screen.cpp"
          "display/tft_ui.cpp" "display/tft_fonts.cpp"
          "devices/sht41.cpp" "devices/rgb_light.cpp"
          "devices/i2c_bus.cpp" "devices/ds3231.cpp"
          "network/network.cpp" "network/wifi.cpp" "network/provisioning.cpp"
-         "network/control.cpp" "network/clock.cpp"
+         "network/control.cpp" "network/clock.cpp" "network/ota.cpp"
          "audio/microphone.cpp" "audio/speaker.cpp"
          "voice/assistant.cpp" "voice/captions.cpp" "voice/http_transport.cpp" "voice/ws_transport.cpp"
          "diagnostics/resources.cpp" "diagnostics/device_logs.cpp"
@@ -34,6 +34,7 @@ idf_component_register(
              esp_driver_i2s esp_wifi esp_netif esp_event nvs_flash
              esp_http_client cjson mbedtls lwip esp_timer esp_rom heap
              esp_app_format spi_flash esp_http_server esp_websocket_client
+             app_update console
     EMBED_FILES "web/index.html.gz"
 )
 

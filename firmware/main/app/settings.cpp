@@ -17,6 +17,7 @@ constexpr Descriptor entries[] = {
     {Key::ScreenBrightness, "screenBrightness", "screen-bright", 100, &Values::screenBrightness, nullptr},
     {Key::WifiEnabled, "wifiEnabled", nullptr, 1, nullptr, &Values::wifiEnabled},
     {Key::LightFollowsVoice, "lightFollowsVoice", "light-follow", 1, nullptr, &Values::lightFollowsVoice},
+    {Key::AutoUpdate, "autoUpdate", "ota-auto", 1, nullptr, &Values::autoUpdate},
 };
 static_assert(sizeof(entries) / sizeof(entries[0]) == KEY_COUNT);
 static_assert([] {

@@ -13,6 +13,7 @@ inline constexpr char Speaker[] = "speaker";
 inline constexpr char Voice[] = "voice";
 inline constexpr char Http[] = "voice.http";
 inline constexpr char Ws[] = "voice.ws";
+inline constexpr char Ota[] = "ota";
 }
 
 namespace Logging {

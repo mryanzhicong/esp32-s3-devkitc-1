@@ -41,7 +41,7 @@ void Logging::begin() {
       LogTags::Boot, LogTags::Wifi,
       LogTags::Clock, LogTags::Sensor, LogTags::Display,
       LogTags::Light, LogTags::Microphone, LogTags::Speaker,
-      LogTags::Voice, LogTags::Http, LogTags::Ws};
+      LogTags::Voice, LogTags::Http, LogTags::Ws, LogTags::Ota};
   for (const char *tag : tags)
     esp_log_level_set(tag, static_cast<esp_log_level_t>(APP_LOG_LEVEL));
 

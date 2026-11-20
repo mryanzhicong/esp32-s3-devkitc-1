@@ -1,6 +1,7 @@
 #include "app/button.h"
 #include "app/power.h"
 #include "devices/ds3231.h"
+#include "network/ota_manifest.h"
 #include "voice/session.h"
 #include "voice/wav.h"
 
@@ -122,6 +123,76 @@ constexpr bool sessionLifecycle() {
       !session.recording.frames() && session.status.stage == VoiceStage::Recording;
 }
 static_assert(sessionLifecycle(), "capture only while recording; new turns clear previous state");
+
+constexpr bool manifestNames() {
+  using namespace OtaManifest;
+  if (!validImageName("DevKitC-Portable-1.2.0.bin")) return false;
+  if (!validImageName("a_b-1.bin")) return false;
+  if (validImageName("")) return false;
+  if (validImageName(".bin")) return false;
+  if (validImageName("image.BIN")) return false;
+  if (validImageName("../image.bin")) return false;
+  if (validImageName("/ota/portable/image.bin")) return false;
+  if (validImageName("C:\\image.bin")) return false;
+  if (validImageName("https://evil.example/image.bin")) return false;
+  if (validImageName("image..bin")) return false;
+  if (validImageName("image.png")) return false;
+  char longName[ImageCapacity + 8] = {};
+  for (size_t i = 0; i < sizeof longName - 1; ++i) longName[i] = 'a';
+  longName[4] = '.'; longName[5] = 'b'; longName[6] = 'i'; longName[7] = 'n';
+  return !validImageName(longName);
+}
+
+static_assert(manifestNames(), "manifest accepts only a versioned image in the same directory");
+
+constexpr bool manifestDigest() {
+  using namespace OtaManifest;
+  // SHA-256 of "abc", used to check parsing and formatting round trips.
+  constexpr char expected[] =
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+  if (!validSha256(expected)) return false;
+  if (validSha256("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015a"))
+    return false;
+  if (validSha256("zz7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
+    return false;
+  uint8_t digest[32] = {};
+  if (!parseDigest(expected, digest)) return false;
+  if (digest[0] != 0xba || digest[31] != 0xad) return false;
+  char text[Sha256Capacity] = {};
+  if (!formatDigest(digest, text)) return false;
+  return equal(text, expected);
+}
+
+static_assert(manifestDigest(), "manifest digest parsing and formatting round trip");
+
+constexpr bool manifestSizes() {
+  using namespace OtaManifest;
+  if (acceptableSize(0, 0x800000)) return false;
+  if (!acceptableSize(1, 0x800000)) return false;
+  if (!acceptableSize(0x800000, 0x800000)) return false;
+  if (acceptableSize(0x800001, 0x800000)) return false;
+  return sameVersion("1.2.0", "1.2.0") && !sameVersion("1.2.0", "1.2") &&
+         !sameVersion("1.2.0", "");
+}
+
+static_assert(manifestSizes(), "image size must fit the passive slot and versions compare exactly");
+
+constexpr bool manifestUrl() {
+  char url[80] = {};
+  if (!OtaManifest::imageUrl("https://file.example/ota/portable/manifest.json",
+                             "DevKitC-Portable-1.2.0.bin", url, sizeof url))
+    return false;
+  if (!OtaManifest::equal(url, "https://file.example/ota/portable/DevKitC-Portable-1.2.0.bin"))
+    return false;
+  char small[16] = {};
+  if (OtaManifest::imageUrl("https://file.example/ota/portable/manifest.json",
+                            "DevKitC-Portable-1.2.0.bin", small, sizeof small))
+    return false;
+  return !OtaManifest::imageUrl("https://file.example/manifest.json", "../image.bin", url,
+                                sizeof url);
+}
+
+static_assert(manifestUrl(), "image URLs stay inside the manifest directory");
 
 constexpr bool wavContract() {
   uint8_t header[Wav::HEADER_BYTES] = {};

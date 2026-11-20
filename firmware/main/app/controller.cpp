@@ -11,6 +11,7 @@
 #include "display/theme.h"
 #include "network/control.h"
 #include "network/network.h"
+#include "network/ota.h"
 #include "network/wifi.h"
 #include "voice/assistant.h"
 #include "voice/audio_format.h"
@@ -28,7 +29,7 @@ constexpr auto screenPin = static_cast<gpio_num_t>(BoardPins::SCREEN_BUTTON);
 constexpr auto aiPin = static_cast<gpio_num_t>(BoardPins::AI_BUTTON);
 constexpr uint32_t RetainMs = 6500;
 constexpr uint32_t DimMs = 5000;
-enum class Page { Clock, Environment, Connection };
+enum class Page { Clock, Environment, Connection, Device };
 Settings::Values settings;
 ScreenPower power;
 Button screenButton, aiButton;
@@ -43,6 +44,7 @@ bool reviewing = false, advanceReply = false;
 bool showingError = false;
 uint32_t holdStarted = 0;
 uint32_t bootStarted = 0;
+uint32_t lastInputMs = 0;
 bool refreshBootLight = false;
 bool bootPage = false;
 bool sensorBootReady = false, networkBootReady = false;
@@ -52,6 +54,7 @@ char notice[48] = {};
 uint32_t noticeAt = 0;
 unsigned replyProgress = 0;
 bool transcriptShown = false;
+constexpr unsigned PageCount = 4;
 
 void setDimmed(bool dim) {
   dimmed = dim;
@@ -97,19 +100,21 @@ void input(uint32_t now, const VoiceStatus &voice) {
   if (!inputReady) return;
   using Event = Button::Event;
   const auto screenEvent = screenButton.update(gpio_get_level(screenPin) == 0, now);
+  if (screenEvent != Event::None) lastInputMs = now;
   if (!consumeWake(screenEvent, screenWakePress, now)) {
     if (screenEvent == Event::Held) setScreenAwake(false, now);
     if (screenEvent == Event::ClickReleased && !aiPage) {
-      page = static_cast<Page>((static_cast<unsigned>(page) + 1) % 3);
+      page = static_cast<Page>((static_cast<unsigned>(page) + 1) % PageCount);
       bootPage = false;
       redraw = true;
     }
   }
 
   const auto event = aiButton.update(gpio_get_level(aiPin) == 0, now);
+  if (event != Event::None) lastInputMs = now;
   if (event == Event::Pressed) startedRecording = false;
   if (consumeWake(event, aiWakePress, now)) return;
-  if (event == Event::Held && !VoiceAssistant::busy()) {
+  if (event == Event::Held && !VoiceAssistant::busy() && !OtaUpdater::busy()) {
     bootPage = false;
     aiPage = true;
     reviewing = showingError = advanceReply = false;
@@ -121,7 +126,15 @@ void input(uint32_t now, const VoiceStatus &voice) {
   } else if (event == Event::HoldReleased && startedRecording) {
     VoiceAssistant::finish();
   } else if (event == Event::ClickReleased) {
-    if (reviewing) {
+    if (!aiPage && page == Page::Device && !OtaUpdater::busy()) {
+      const auto ota = OtaUpdater::status();
+      const bool install = ota.candidate[0] != 0;
+      if ((install ? OtaUpdater::installNow() : OtaUpdater::checkNow())) {
+        snprintf(notice, sizeof(notice), "%s", install ? "正在安装新版本" : "正在检查更新");
+        noticeAt = now;
+        redraw = true;
+      }
+    } else if (reviewing) {
       advanceReply = DisplayDriver::hasTftUi();
     } else if (voice.stage != VoiceStage::Cancelling && VoiceAssistant::cancel()) {
       if (voice.stage == VoiceStage::Playing) {
@@ -165,12 +178,39 @@ const char *voiceError(const VoiceStatus &voice) {
 void drawTft(TftUi::View &view, const VoiceStatus &voice, uint32_t now) {
   using TftUi::Stage;
   using VoiceCaptions::Field;
-  if (bootPage) {
+  const auto wifi = NetworkServices::wifi();
+  const bool aiReady = wifi.connected && voice.stage == VoiceStage::Ready;
+  const TftUi::Status status{aiReady, !settings.soundEnabled, wifi.connected ? wifi.signalBars : 0};
+  const auto ota = OtaUpdater::status();
+  if (ota.busy || page == Page::Device) {
+    char stageText[40] = {};
+    if (!strcmp(ota.stage, "downloading"))
+      snprintf(stageText, sizeof(stageText), "正在下载固件 %u%%", static_cast<unsigned>(ota.progress));
+    else if (!strcmp(ota.stage, "checking"))
+      snprintf(stageText, sizeof(stageText), "正在检查更新");
+    else if (!strcmp(ota.stage, "verifying"))
+      snprintf(stageText, sizeof(stageText), "正在校验固件");
+    else if (!strcmp(ota.stage, "reboot"))
+      snprintf(stageText, sizeof(stageText), "即将重启");
+    else if (!strcmp(ota.stage, "failed"))
+      snprintf(stageText, sizeof(stageText), "更新失败");
+    TftUi::Firmware firmware{};
+    firmware.version = ota.version;
+    firmware.partition = ota.partition;
+    firmware.check = ota.lastCheck;
+    firmware.result = ota.result;
+    firmware.candidate = ota.candidate;
+    firmware.skipVersion = ota.badVersion;
+    firmware.stage = stageText;
+    firmware.pendingVerify = ota.pendingVerify;
+    firmware.busy = ota.busy;
+    firmware.progress = ota.progress;
+    firmware.hint = ota.candidate[0] ? "短按 AI 键安装新版本" : "短按 AI 键检查更新";
+    view.device(firmware, status);
+  } else if (bootPage) {
     view.boot(sensorBootReady ? "传感器已就绪" : "传感器初始化失败",
               networkBootReady ? "网络已就绪" : "网络初始化失败");
-    return;
-  }
-  if (reviewing) {
+  } else if (reviewing) {
     view.conversation({Stage::Done, 0, 0, 100, now - holdStarted, lastReply ? lastReply : ""});
     if (advanceReply && view.nextReplyPage()) holdStarted = now;
     advanceReply = false;
@@ -202,9 +242,6 @@ void drawTft(TftUi::View &view, const VoiceStatus &voice, uint32_t now) {
       view.conversation({Stage::Thinking, 0, 0, 0, elapsed, caption ? caption : ""});
     }
   } else {
-    const auto wifi = NetworkServices::wifi();
-    const bool aiReady = wifi.connected && voice.stage == VoiceStage::Ready;
-    const TftUi::Status status{aiReady, !settings.soundEnabled, wifi.connected ? wifi.signalBars : 0};
     const auto indoor = Sensors::reading();
     const float temp = indoor.valid ? indoor.temperature : NAN;
     const float humidity = indoor.valid ? indoor.humidity : NAN;
@@ -293,6 +330,7 @@ AppController::InitializationStatus AppController::begin() {
       RgbLight::set(settings.lightEnabled, settings.lightColor, settings.lightBrightness);
   AudioOutput::setEnabled(settings.soundEnabled);
   AudioOutput::setVolume(settings.volume);
+  lastInputMs = uptime_ms();
   power.touch(uptime_ms());
   return {display, inputReady, light};
 }
@@ -344,9 +382,25 @@ void AppController::update() {
   const bool refresh = refreshBootLight && now - bootStarted >= 1800;
   if (refresh) refreshBootLight = false;
   followVoiceLight(refresh);
-  if (talking) power.touch(now);
+
+  // The update task only installs while the device is idle: no conversation, no
+  // button input for two minutes, and no notice on the screen.
+  const auto ota = OtaUpdater::status();
+  const bool otaBusy = ota.busy;
+  OtaUpdater::setAutoUpdate(settings.autoUpdate);
+  const bool idle = !talking && !otaBusy && !aiPage && !bootPage && !reviewing && !showingError &&
+                    now - lastInputMs >= 120000;
+  OtaUpdater::setIdle(idle);
+  static OtaStatus lastOta;
+  if (ota.busy != lastOta.busy || ota.progress != lastOta.progress ||
+      strcmp(ota.stage, lastOta.stage) || strcmp(ota.result, lastOta.result) ||
+      strcmp(ota.candidate, lastOta.candidate) || strcmp(ota.lastCheck, lastOta.lastCheck))
+    redraw = true;
+  lastOta = ota;
+
+  if (talking || otaBusy) power.touch(now);
   const bool normalDisplay = DisplayDriver::hasTftUi();
-  if (normalDisplay && !power.sleeping && !talking && !aiPage && !bootPage &&
+  if (normalDisplay && !power.sleeping && !talking && !otaBusy && !aiPage && !bootPage &&
       !screenButton.active() && !aiButton.active()) {
     if (power.shouldSleep(now, settings.screenTimeout)) setScreenAwake(false, now);
     else setDimmed(power.shouldSleep(now + DimMs, settings.screenTimeout));
@@ -355,7 +409,7 @@ void AppController::update() {
   if (!normalDisplay || power.sleeping) return;
   static uint32_t lastDraw = 0;
   static bool wasAi = false;
-  const uint32_t drawInterval = aiPage ? 40 : 500;
+  const uint32_t drawInterval = (aiPage || otaBusy) ? 40 : 500;
   if (!redraw && wasAi == aiPage &&
       (bootPage || now - lastDraw < drawInterval)) return;
   auto *view = DisplayDriver::lockTftUi();

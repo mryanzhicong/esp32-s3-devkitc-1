@@ -21,12 +21,13 @@ struct Values {
   uint8_t screenBrightness = 100;
   bool wifiEnabled = true;
   bool lightFollowsVoice = false;
+  bool autoUpdate = true;
 };
 
 enum class Key : uint8_t {
   Volume, ScreenTimeout, LightColor, LightBrightness,
   SoundEnabled, LightEnabled, ScreenRotated, VoiceEnabled, GatewayProtocol,
-  ScreenBrightness, WifiEnabled, LightFollowsVoice, Count
+  ScreenBrightness, WifiEnabled, LightFollowsVoice, AutoUpdate, Count
 };
 
 struct Descriptor {

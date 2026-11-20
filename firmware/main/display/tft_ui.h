@@ -39,6 +39,20 @@ struct Conversation {
   const char *text;           // UTF-8 transcript, reply, or error.
 };
 
+struct Firmware {
+  const char *version;       // running version, empty when unknown
+  const char *partition;     // running partition label
+  const char *check;         // last check time, empty when never checked
+  const char *result;        // last check or install outcome
+  const char *candidate;     // version offered by the server, empty when none
+  const char *skipVersion;   // version skipped after a rollback, empty when none
+  const char *stage;         // human readable state while busy
+  bool pendingVerify;        // the running image waits for its confirmation
+  bool busy;                 // a check, download or verification is running
+  uint8_t progress;          // 0–100 while downloading
+  const char *hint;          // action hint for the AI button
+};
+
 class View {
  public:
   explicit View(const Fonts &fonts);
@@ -47,6 +61,7 @@ class View {
   void environment(const Reading &reading, Status status);
   void connection(const char *ssid, const char *address, const char *qrPayload,
                   const char *wifi, Status status);
+  void device(const Firmware &firmware, Status status);
   void conversation(const Conversation &state);
   bool nextReplyPage();
   void boot(const char *sensor, const char *network);
@@ -60,7 +75,7 @@ class View {
     lv_obj_t *category;
   };
 
-  enum class Page { None, Clock, Environment, Connection, Conversation, Boot, Blank };
+  enum class Page { None, Clock, Environment, Connection, Device, Conversation, Boot, Blank };
   void start(Page page);
   void statusBar(Status status);
   Gauge gauge(int x, const char *unit);
@@ -83,6 +98,13 @@ class View {
   lv_obj_t *qrTile_ = nullptr;
   lv_obj_t *qr_ = nullptr;
   lv_obj_t *qrError_ = nullptr;
+  lv_obj_t *firmwareVersion_ = nullptr;
+  lv_obj_t *firmwarePartition_ = nullptr;
+  lv_obj_t *firmwareState_ = nullptr;
+  lv_obj_t *firmwareCheck_ = nullptr;
+  lv_obj_t *firmwareResult_ = nullptr;
+  lv_obj_t *firmwareBar_ = nullptr;
+  lv_obj_t *firmwareHint_ = nullptr;
   std::string ssidSource_;
   std::string qrPayload_;
   lv_obj_t *caption_ = nullptr;
