@@ -46,6 +46,7 @@ bool reviewing = false, advanceReply = false;
 bool showingError = false;
 uint32_t holdStarted = 0;
 uint32_t bootStarted = 0;
+bool refreshBootLight = false;
 bool bootPage = false;
 bool sensorBootReady = false, networkBootReady = false;
 char *caption = nullptr;
@@ -396,13 +397,14 @@ void captureNotice(const Settings::Values &previous, uint32_t now) {
   redraw = true;
 }
 
-void followVoiceLight() {
+void followVoiceLight(bool refresh) {
   static bool following = false;
   const bool follow = settings.lightFollowsVoice && aiPage;
+  if (refresh) RgbLight::invalidateOutputCache();
   if (follow) {
     RgbLight::setRgb(settings.lightEnabled, showingError ? UiTheme::Warning : UiTheme::Accent,
                     settings.lightBrightness);
-  } else if (following) {
+  } else if (following || refresh) {
     RgbLight::set(settings.lightEnabled, settings.lightColor, settings.lightBrightness);
   }
   following = follow;
@@ -426,8 +428,10 @@ AppController::InitializationStatus AppController::begin() {
                                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (caption) lastReply = caption + VoiceCaptions::Capacity;
   }
-  const bool light = RgbLight::begin();
-  RgbLight::set(settings.lightEnabled, settings.lightColor, settings.lightBrightness);
+  const bool rgbReady = RgbLight::begin();
+  refreshBootLight = rgbReady;
+  const bool light = rgbReady &&
+      RgbLight::set(settings.lightEnabled, settings.lightColor, settings.lightBrightness);
   AudioOutput::setEnabled(settings.soundEnabled);
   AudioOutput::setVolume(settings.volume);
   power.touch(uptime_ms());
@@ -477,7 +481,10 @@ void AppController::update() {
     page = Page::Clock;
     redraw = true;
   }
-  followVoiceLight();
+  // Reapply the current output once after startup, including on the ASCII UI.
+  const bool refresh = refreshBootLight && now - bootStarted >= 1800;
+  if (refresh) refreshBootLight = false;
+  followVoiceLight(refresh);
   if (talking) power.touch(now);
   if (!power.sleeping && !talking && !aiPage && !bootPage &&
       !screenButton.active() && !aiButton.active()) {

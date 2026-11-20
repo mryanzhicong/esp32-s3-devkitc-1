@@ -18,7 +18,9 @@ rmt_channel_handle_t channel = nullptr;
 rmt_encoder_handle_t encoder = nullptr;
 bool ready = false;
 uint8_t pixels[3] = {};
-uint8_t lastPixels[3] = {255, 255, 255};
+uint8_t lastPixels[3] = {};
+bool outputCached = false;
+constexpr unsigned kResetUs = 300;
 }
 
 bool RgbLight::begin() {
@@ -45,9 +47,11 @@ bool RgbLight::begin() {
   if (err == ESP_OK) err = rmt_enable(channel);
   ready = err == ESP_OK;
   if (!ready) ESP_LOGE(LogTags::Light, "RGB init failed: %s", esp_err_to_name(err));
-  if (ready) set(false, 0, 0);
+  outputCached = false;
   return ready;
 }
+
+void RgbLight::invalidateOutputCache() { outputCached = false; }
 
 bool RgbLight::set(bool enabled, uint8_t color, uint8_t brightnessPercent) {
   const Color &selected = kColors[color < COLOR_COUNT ? color : 0];
@@ -67,16 +71,19 @@ bool RgbLight::setRgb(bool enabled, uint32_t color, uint8_t brightnessPercent) {
   pixels[0] = (selected.green * level + 127) / 255;
   pixels[1] = (selected.red * level + 127) / 255;
   pixels[2] = (selected.blue * level + 127) / 255;
-  if (pixels[0] == lastPixels[0] && pixels[1] == lastPixels[1] &&
+  if (outputCached && pixels[0] == lastPixels[0] && pixels[1] == lastPixels[1] &&
       pixels[2] == lastPixels[2]) return true;
   rmt_transmit_config_t config{};
   esp_err_t err = rmt_transmit(channel, encoder, pixels, sizeof(pixels), &config);
   if (err == ESP_OK) err = rmt_tx_wait_all_done(channel, 20);
-  if (err == ESP_OK) esp_rom_delay_us(80);
+  // RMT leaves the line low after TX. Hold that level long enough to latch the frame.
+  if (err == ESP_OK) esp_rom_delay_us(kResetUs);
   if (err != ESP_OK) {
+    outputCached = false;
     ESP_LOGE(LogTags::Light, "RGB update failed: %s", esp_err_to_name(err));
     return false;
   }
   for (int i = 0; i < 3; ++i) lastPixels[i] = pixels[i];
+  outputCached = true;
   return true;
 }
