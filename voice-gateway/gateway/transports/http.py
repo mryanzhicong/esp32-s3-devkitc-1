@@ -7,6 +7,7 @@ import json
 from fastapi import Request
 from fastapi.responses import Response
 
+from .. import timing
 from ..audio import parse_wav, pcm_wav
 from ..errors import GatewayError, identity
 
@@ -52,19 +53,20 @@ def register(app, runtime, settings):
 
     async def process(request, identifier, *, recording=None, text=None):
         pipeline = request.app.state.pipelines["http"]
-        async with asyncio.timeout(server["turn_timeout_seconds"]):
-            async with runtime.reserve(identifier, wait_for_session=True) as session:
-                if recording is not None:
-                    rate, pcm = recording
-                    text = await pipeline.recognize(rate, frames(pcm), nothing)
-                audio = bytearray()
+        with timing.turn(timing.Timeline("http", pipeline.routes)):
+            async with asyncio.timeout(server["turn_timeout_seconds"]):
+                async with runtime.reserve(identifier, wait_for_session=True) as session:
+                    if recording is not None:
+                        rate, pcm = recording
+                        text = await pipeline.recognize(rate, frames(pcm), nothing)
+                    audio = bytearray()
 
-                async def collect(chunk: bytes):
-                    audio.extend(chunk)
+                    async def collect(chunk: bytes):
+                        audio.extend(chunk)
 
-                reply = await pipeline.respond(session.history, text, collect)
-                session.commit(text, reply, assistant["history_turns"])
-                return text, reply, pcm_wav(pipeline.sample_rate, bytes(audio))
+                    reply = await pipeline.respond(session.history, text, collect)
+                    session.commit(text, reply, assistant["history_turns"])
+                    return text, reply, pcm_wav(pipeline.sample_rate, bytes(audio))
 
     @app.post("/v1/turn")
     async def voice_turn(request: Request):

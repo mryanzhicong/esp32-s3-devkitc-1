@@ -8,6 +8,7 @@ import wave
 import httpx
 import pytest
 
+from gateway import timing
 from gateway.config import validate
 from gateway.errors import GatewayError, failure_details, public_error
 from gateway.providers import senseaudio
@@ -111,7 +112,13 @@ def test_deepseek_ws_tts_url_events_and_pcm(monkeypatch):
     sockets, urls = fake_ws(monkeypatch, lambda: FakeSocket(reply))
     tts = build("ws", "tts", route="deepseek.tts.ws")
     audio, output = gather_output()
-    asyncio.run(tts.synthesize(collect_text("你好"), output))
+    timeline = timing.Timeline("ws", {})
+    token = timing.current.set(timeline)
+    try:
+        asyncio.run(tts.synthesize(collect_text("你好"), output))
+    finally:
+        timing.current.reset(token)
+    assert "tts_ready" in timeline.points
     assert b"".join(audio) == b"\x01\x00\x02\x00"
     url, headers = urls[0]
     assert url == f"wss://api.deepseek.com/v1/tools/tts?voice_id={tts.config.voice_id}&format=pcm"
@@ -219,7 +226,13 @@ def test_senseaudio_streaming_tts_joins_fragments(monkeypatch):
     sockets, urls = fake_ws(monkeypatch, senseaudio_socket("tts"))
     tts = build("ws", "tts", route="senseaudio.tts.ws", api_key="sk-sense")
     audio, output = gather_output()
-    asyncio.run(tts.synthesize(collect_text("你好"), output))
+    timeline = timing.Timeline("ws", {})
+    token = timing.current.set(timeline)
+    try:
+        asyncio.run(tts.synthesize(collect_text("你好"), output))
+    finally:
+        timing.current.reset(token)
+    assert "tts_ready" in timeline.points
     assert b"".join(audio) == b"\x01\x00\x02\x00"
     events = [json.loads(frame)["event"] for frame in sockets[0].sent]
     assert events == ["task_start", "task_continue", "task_finish"]

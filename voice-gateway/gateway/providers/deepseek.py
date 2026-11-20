@@ -14,6 +14,7 @@ from pydantic import Field
 
 from ..audio import pcm_wav
 from ..errors import GatewayError
+from .. import timing
 from . import base
 
 ASR_RATES = frozenset({8000, 16000, 22050, 24000, 32000, 44100, 48000})
@@ -63,6 +64,7 @@ class StreamingTTS(base.TTS):
         seconds = self.config.timeout_seconds
         pcm = base.PcmStream(TTS_RATE, output)
         async with base.upstream(self.url(), base.bearer(self.config.api_key), "TTS") as ws:
+            timing.mark("tts_ready")
             finish_sent = False
 
             async def send():

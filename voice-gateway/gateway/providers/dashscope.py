@@ -12,16 +12,21 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import uuid
 from collections.abc import AsyncIterator
+from time import monotonic
 from typing import Literal
 
 from pydantic import Field, field_validator
 
 from ..audio import pcm_wav
 from ..errors import GatewayError
+from .. import timing
 from . import base
 from .openai import sse_events
+
+logger = logging.getLogger("uvicorn.error")
 
 KNOWN_EVENTS = {"task-started", "task-finished", "task-failed", "result-generated"}
 MAX_SENTENCES = 128
@@ -171,6 +176,7 @@ class StreamingASR(base.STT):
                    "parameters": asr_parameters(config, format="pcm", sample_rate=rate)}
         async with base.upstream(config.endpoint_url, base.bearer(config.api_key), "STT") as ws:
             await start(ws, "STT", seconds, task_id, payload)
+            timing.mark("stt_ready")
             # The device may start recording only once upstream accepts audio.
             await ready()
             parts: dict[int, str] = {}
@@ -275,51 +281,69 @@ class StreamingTTS(base.TTS):
         config, seconds = self.config, self.config.timeout_seconds
         pcm = base.PcmStream(config.sample_rate, output)
         chunks = text.__aiter__()
-        try:
-            first = await chunks.__anext__()
-        except StopAsyncIteration:
-            pcm.finish()  # raises AUDIO_FORMAT: nothing was synthesized
-            return
-        task_id = str(uuid.uuid4())
         payload = {"task_group": "audio", "task": "tts", "function": "SpeechSynthesizer",
                    "model": config.model, "input": {},
                    "parameters": tts_parameters(config, text_type="PlainText", voice=config.voice,
                                                 format="pcm", sample_rate=config.sample_rate,
                                                 volume=config.volume, rate=config.rate,
                                                 pitch=config.pitch)}
-        # Connect only once the first text exists: upstream drops a connection that
-        # stays silent for 23 seconds, and the first token may take longer than that.
-        async with base.upstream(config.endpoint_url, base.bearer(config.api_key), "TTS") as ws:
-            await start(ws, "TTS", seconds, task_id, payload)
-            finish_sent = False
-
-            async def send():
-                nonlocal finish_sent
-                await ws.send(message("continue-task", task_id, {"input": {"text": first}}))
-                async for chunk in chunks:
-                    await ws.send(message("continue-task", task_id, {"input": {"text": chunk}}))
-                finish_sent = True
-                await ws.send(message("finish-task", task_id, {"input": {}}))
-
-            async def receive():
-                while True:
-                    raw = await ws.recv(seconds)
-                    if isinstance(raw, (bytes, bytearray)):
-                        await pcm.feed(bytes(raw))
-                        continue
-                    item = checked(base.decode_json(raw, "TTS"), "TTS")
-                    name = header_of(item, "TTS").get("event")
-                    if name == "result-generated":
-                        continue  # sentence metadata only
-                    if name == "task-finished":
-                        if not finish_sent:
-                            raise GatewayError("PROVIDER_PROTOCOL", "TTS finished before text ended")
-                        pcm.finish()
+        headers = base.bearer(config.api_key)
+        idle_ms = 0
+        for attempt in range(2):
+            async with base.upstream(config.endpoint_url, headers, "TTS") as ws:
+                if attempt == 0:
+                    connected = monotonic()
+                    # Warm the socket while the LLM generates text. The synthesis
+                    # task's text deadline starts later, when we send run-task.
+                    try:
+                        first = await anext(chunks)
+                    except StopAsyncIteration:
+                        pcm.finish()  # raises AUDIO_FORMAT: nothing was synthesized
                         return
+                    idle_ms = round((monotonic() - connected) * 1000)
+                else:
+                    logger.info("TTS connection went stale before run-task; reconnected idle_ms=%d", idle_ms)
 
-            async with asyncio.TaskGroup() as group:
-                group.create_task(send())
-                group.create_task(receive())
+                task_id = str(uuid.uuid4())
+                # A preconnected socket can be half-open without a close frame.
+                start_timeout = min(seconds, 5) if attempt == 0 else seconds
+                try:
+                    await start(ws, "TTS", start_timeout, task_id, payload)
+                except GatewayError as exc:
+                    if attempt == 0 and exc.code in {"UPSTREAM_CLOSED", "UPSTREAM_TIMEOUT"}:
+                        continue
+                    raise
+                timing.mark("tts_ready")
+                finish_sent = False
+
+                async def send():
+                    nonlocal finish_sent
+                    await ws.send(message("continue-task", task_id, {"input": {"text": first}}))
+                    async for chunk in chunks:
+                        await ws.send(message("continue-task", task_id, {"input": {"text": chunk}}))
+                    finish_sent = True
+                    await ws.send(message("finish-task", task_id, {"input": {}}))
+
+                async def receive():
+                    while True:
+                        raw = await ws.recv(seconds)
+                        if isinstance(raw, (bytes, bytearray)):
+                            await pcm.feed(bytes(raw))
+                            continue
+                        item = checked(base.decode_json(raw, "TTS"), "TTS")
+                        name = header_of(item, "TTS").get("event")
+                        if name == "result-generated":
+                            continue  # sentence metadata only
+                        if name == "task-finished":
+                            if not finish_sent:
+                                raise GatewayError("PROVIDER_PROTOCOL", "TTS finished before text ended")
+                            pcm.finish()
+                            return
+
+                async with asyncio.TaskGroup() as group:
+                    group.create_task(send())
+                    group.create_task(receive())
+                return
 
 
 class HttpTTS(base.TTS):

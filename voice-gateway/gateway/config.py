@@ -72,6 +72,7 @@ class AssistantConfig(Strict):
 class Stage:
     adapter: type[Provider]
     config: StageConfig
+    route: str
 
 
 @dataclass(frozen=True)
@@ -177,4 +178,4 @@ def stage(transport: str, name: str, route, providers: dict) -> Stage:
     stage_config = model(cls.Config, merged, where)
     if problem := cls.check_url(stage_config):
         raise ValueError(f"{where}.{url_field} {problem}")
-    return Stage(cls, stage_config)
+    return Stage(cls, stage_config, route)

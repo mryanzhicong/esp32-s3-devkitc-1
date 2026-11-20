@@ -166,6 +166,37 @@ def read_turn(socket):
             return audio, transcript, controls
 
 
+def test_qwen_tts_recovers_when_server_closes_before_run_task():
+    async def scenario():
+        connections = 0
+        first_closed = asyncio.Event()
+
+        async def handler(ws):
+            nonlocal connections
+            connections += 1
+            if connections == 1:
+                await ws.close(code=1000)
+                first_closed.set()
+                return
+            await dashscope_protocol(ws)
+
+        async def text():
+            await first_closed.wait()
+            yield "你好"
+
+        audio = []
+
+        async def output(chunk):
+            audio.append(chunk)
+
+        async with await run_server(handler) as server:
+            tts = build("ws", "tts", route="qwen.tts.ws", endpoint_url=url(server, "/api-ws/v1/inference"))
+            await asyncio.wait_for(tts.synthesize(text(), output), 5)
+        assert connections == 2 and b"".join(audio)
+
+    run(scenario())
+
+
 def test_gateway_ws_end_to_end_with_qwen():
     """qwen.stt.ws -> fake LLM -> qwen.tts.ws against a real local WS server."""
     loop = asyncio.new_event_loop()

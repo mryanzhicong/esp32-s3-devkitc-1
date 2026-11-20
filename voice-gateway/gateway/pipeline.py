@@ -12,6 +12,7 @@ from contextlib import aclosing
 
 import httpx
 
+from . import timing
 from .config import STAGES, Stage
 from .errors import GatewayError, annotate, single_error
 from .providers.base import FRAME_BYTES, MAX_SPEECH_SECONDS, Output, Ready
@@ -69,6 +70,7 @@ async def until_none(queue: asyncio.Queue) -> AsyncIterator:
 class Pipeline:
     def __init__(self, stages: dict[str, Stage], assistant: dict, client: httpx.AsyncClient):
         self.assistant = assistant
+        self.routes = {name: stages[name].route for name in STAGES}
         self.stt, self.llm, self.tts = (stages[name].adapter(stages[name].config, client) for name in STAGES)
 
     @property
@@ -79,7 +81,9 @@ class Pipeline:
         if self.stt.RATES is not None and rate not in self.stt.RATES:
             raise GatewayError("AUDIO_FORMAT", f"STT does not accept {rate} Hz audio", 422)
         with single_error():
-            return await self.stt.transcribe(rate, audio, ready)
+            text = await self.stt.transcribe(rate, audio, ready)
+        timing.mark("stt_done")
+        return text
 
     async def respond(self, history: list, text: str, output: Output, on_text=None) -> str:
         messages = list(history) + [{"role": "user", "content": text}]
@@ -105,9 +109,12 @@ class Pipeline:
                 await on_text(piece)
             if piece.strip():
                 await chunks.put(piece)
+                timing.mark("text_first")
 
         async with aclosing(self.llm.stream(messages)) as deltas:
             async for delta in deltas:
+                if delta:
+                    timing.mark("llm_first")
                 room = limit - used
                 if len(delta) > room:
                     delta, truncated = delta[:room], True
@@ -117,6 +124,7 @@ class Pipeline:
                 if truncated:
                     logger.info("LLM reply truncated at %d characters", limit)
                     break
+        timing.mark("llm_done")
         await emit(segmenter.flush(truncated=truncated))
         reply = "".join(sent).strip()
         if not reply:
@@ -144,6 +152,8 @@ class Pipeline:
             nonlocal queued
             if queued + len(pcm) > limit:
                 raise GatewayError("AUDIO_LIMIT", f"Speech backlog exceeds {MAX_SPEECH_SECONDS} seconds")
+            if pcm:
+                timing.mark("tts_first_audio")
             queued += len(pcm)
             progress["tts_audio_bytes"] += len(pcm)
             offset = 0
@@ -159,6 +169,7 @@ class Pipeline:
             nonlocal finished
             async with aclosing(text()) as stream:
                 await self.tts.synthesize(stream, enqueue)
+            timing.mark("tts_done")
             finished = True
             available.set()
 
@@ -169,6 +180,7 @@ class Pipeline:
                     pcm = pending.popleft()
                     queued -= len(pcm)
                     await output(bytes(pcm))
+                    timing.mark("device_first_audio")
                 elif finished:
                     return
                 else:

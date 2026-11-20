@@ -335,7 +335,7 @@ DeepSeek LLM 的 `options.model` 使用 `deepseek-flash`（V4.1-Flash）；ASR/T
 
 HTTP ASR 把整段录音封装成 WAV 后以 Base64 Data URI 提交，上游限制单条不超过 5 分钟；网关自身的 HTTP 请求体上限是 3 MiB，16 kHz 单声道约 98 秒，实际以这个为界。
 
-WS TTS 在收到第一个文本块后才建立连接，避免模型首 token 较慢时耗尽上游 23 秒的空闲窗口；但两次文本提交之间超过 23 秒时上游仍会断开，设备可能在播放中途收到 `UPSTREAM_CLOSED`。WS ASR 和 WS TTS 都不跨轮复用连接。
+千问 WS TTS 与 LLM 并行建立连接，在收到第一个文本块后才发送 `run-task`。如果发送 `run-task` 或等待 `task-started` 时连接关闭或超时，网关会重连一次，并保留首段文本。首次等待最多 5 秒，重连后使用配置的超时。任务启动后，两次文本提交间隔超过 23 秒时，上游仍可能断开。WS ASR 和 WS TTS 都不跨轮复用连接。
 
 如果 WS 想用 DeepSeek TTS，只切换 TTS 一项即可：
 
@@ -1060,6 +1060,14 @@ curl -i http://127.0.0.1:8766/health
 | 健康正常但对话失败 | 检查所选模式的地址、模型、密钥、权限、额度及音色 |
 
 ## 上游故障定位
+
+每个已受理的语音或文字轮次会在 INFO 级别输出一行 `Voice turn timing`。日志包含传输协议、STT/LLM/TTS 路由、结束状态和各阶段相对轮次起点的毫秒数。未发生的事件显示为 `-`。
+
+- `stt_ready`、`record_end`、`stt_done` 分别记录流式识别就绪、收到设备的录音结束指令和最终识别结果返回。
+- `llm_first`、`text_first`、`llm_done` 分别记录首个非空增量、首段文字进入 TTS 队列和 LLM 流结束。
+- `tts_ready` 记录上游可以接收文本的时点，`tts_first_audio` 和 `tts_done` 记录收到首段 PCM 及合成结束。HTTP 适配器没有单独的就绪标记。
+- `device_first_audio` 对 WS 是首段 PCM 发送完成，对 HTTP 是首段 PCM 进入响应缓冲。WS 的 `audio_end` 记录音频结束消息发出，`end` 记录轮次退出。
+- `first_audio_after_input` 对 WS 语音轮从收到录音结束指令算起，其他轮次从轮次起点算起。它衡量网关侧延迟，设备缓存和扬声器启动另计。
 
 上游错误会标明阶段（`STT`、`LLM`、`TTS`），设备收到的 `error` 与服务日志一致：
 

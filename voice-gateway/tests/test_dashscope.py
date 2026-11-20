@@ -8,7 +8,9 @@ import wave
 
 import httpx
 import pytest
+from websockets.exceptions import ConnectionClosedError
 
+from gateway import timing
 from gateway.config import validate
 from gateway.errors import GatewayError, failure_details, public_error
 from gateway.providers import dashscope, openai
@@ -154,7 +156,13 @@ def test_dashscope_streaming_asr_start_and_sentences(monkeypatch):
     async def on_ready():
         ready.append(len(sockets[0].sent))
 
-    text = asyncio.run(stt.transcribe(16000, pcm_frames(b"\x00\x00" * 800), on_ready))
+    timeline = timing.Timeline("ws", {})
+    token = timing.current.set(timeline)
+    try:
+        text = asyncio.run(stt.transcribe(16000, pcm_frames(b"\x00\x00" * 800), on_ready))
+    finally:
+        timing.current.reset(token)
+    assert "stt_ready" in timeline.points
     assert text == "你世界"
     frames = [json.loads(item) for item in sockets[0].sent if isinstance(item, str)]
     assert frames[0]["header"]["action"] == "run-task"
@@ -304,7 +312,13 @@ def test_dashscope_streaming_tts_protocol(monkeypatch):
     sockets, urls = fake_ws(monkeypatch, lambda: FakeSocket(reply))
     tts = build("ws", "tts", route="qwen.tts.ws", api_key="sk-qwen")
     audio, output = gather_output()
-    asyncio.run(tts.synthesize(collect_text("你", "好"), output))
+    timeline = timing.Timeline("ws", {})
+    token = timing.current.set(timeline)
+    try:
+        asyncio.run(tts.synthesize(collect_text("你", "好"), output))
+    finally:
+        timing.current.reset(token)
+    assert "tts_ready" in timeline.points
     assert b"".join(audio) == b"\x01\x00\x02\x00"  # odd frames are re-joined
     frames = [json.loads(item) for item in sockets[0].sent if isinstance(item, str)]
     assert [item["header"]["action"] for item in frames] == [
@@ -316,6 +330,130 @@ def test_dashscope_streaming_tts_protocol(monkeypatch):
         "rate": tts.config.rate, "pitch": tts.config.pitch,
     }
     assert urls[0][1] == {"Authorization": "Bearer sk-qwen"}
+
+
+@pytest.mark.parametrize("outcome", ["success", "empty", "cancel"])
+def test_dashscope_tts_connects_before_text(monkeypatch, outcome):
+    async def scenario():
+        waiting = asyncio.Event()
+        release = asyncio.Event()
+
+        async def text():
+            waiting.set()
+            await release.wait()
+            if outcome == "success":
+                yield "first"
+                yield "second"
+
+        def reply(sent):
+            action = control(sent)["action"]
+            if action == "run-task":
+                return [frame("task-started", sent)]
+            if action == "continue-task":
+                return [b"\x01\x00"]
+            return [frame("task-finished", sent)]
+
+        sockets, urls = fake_ws(monkeypatch, lambda: FakeSocket(reply))
+        tts = build("ws", "tts", route="qwen.tts.ws")
+        audio, output = gather_output()
+        task = asyncio.create_task(tts.synthesize(text(), output))
+        try:
+            await asyncio.wait_for(waiting.wait(), 2)
+            assert len(urls) == 1 and sockets[0].sent == []
+            if outcome == "cancel":
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+            elif outcome == "empty":
+                release.set()
+                with pytest.raises(GatewayError) as error:
+                    await task
+                assert error.value.code == "AUDIO_FORMAT"
+            else:
+                release.set()
+                await asyncio.wait_for(task, 2)
+                frames = [json.loads(sent) for sent in sockets[0].sent]
+                assert [item["header"]["action"] for item in frames] == [
+                    "run-task", "continue-task", "continue-task", "finish-task"]
+                assert [item["payload"]["input"]["text"] for item in frames[1:3]] == ["first", "second"]
+                assert b"".join(audio) == b"\x01\x00" * 2
+            assert len(sockets) == 1 and sockets[0].closed
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", [ConnectionClosedError, TimeoutError])
+@pytest.mark.parametrize("second_fails", [False, True])
+def test_dashscope_retries_tts_start_once(monkeypatch, caplog, failure, second_fails):
+    class StaleSocket(FakeSocket):
+        async def recv(self):
+            if failure is ConnectionClosedError:
+                raise ConnectionClosedError(None, None)
+            raise TimeoutError
+
+    def stale():
+        return StaleSocket(lambda _: [])
+
+    def reply(sent):
+        action = control(sent)["action"]
+        if action == "run-task":
+            return [frame("task-started", sent)]
+        if action == "continue-task":
+            return [b"\x01\x00"]
+        return [frame("task-finished", sent)]
+
+    sockets, urls = fake_ws(monkeypatch, stale, stale if second_fails else lambda: FakeSocket(reply))
+    tts = build("ws", "tts", route="qwen.tts.ws")
+    audio, output = gather_output()
+    with caplog.at_level("INFO", logger="uvicorn.error"):
+        if second_fails:
+            with pytest.raises(GatewayError) as error:
+                asyncio.run(tts.synthesize(collect_text("first", "second"), output))
+            assert error.value.code == ("UPSTREAM_CLOSED" if failure is ConnectionClosedError else "UPSTREAM_TIMEOUT")
+            assert not audio
+        else:
+            asyncio.run(tts.synthesize(collect_text("first", "second"), output))
+            assert b"".join(audio) == b"\x01\x00" * 2
+            frames = [json.loads(sent) for sent in sockets[1].sent]
+            assert [item["payload"]["input"]["text"] for item in frames[1:3]] == ["first", "second"]
+    assert len(urls) == 2 and all(item.closed for item in sockets)
+    assert [control(sent)["action"] for sent in sockets[0].sent] == ["run-task"]
+    assert "TTS connection went stale before run-task; reconnected idle_ms=" in caplog.text
+
+
+@pytest.mark.parametrize("timeout_seconds,first_timeout", [(60, 5), (2, 2)])
+def test_dashscope_tts_half_open_socket_uses_short_start_timeout(monkeypatch, timeout_seconds, first_timeout):
+    def reply(sent):
+        action = control(sent)["action"]
+        if action == "run-task":
+            return [frame("task-started", sent)]
+        if action == "continue-task":
+            return [b"\x01\x00"]
+        return [frame("task-finished", sent)]
+
+    sockets, _ = fake_ws(monkeypatch, lambda: FakeSocket(lambda _: []), lambda: FakeSocket(reply))
+    waits = []
+    recv = dashscope.base.Upstream.recv
+
+    async def observe_timeout(self, seconds):
+        first_socket = self.ws is sockets[0]
+        if first_socket or not waits or len(waits) == 1:
+            waits.append(seconds)
+        # Exercise the actual timeout path without waiting seconds in the test.
+        return await recv(self, 0.001 if first_socket else seconds)
+
+    monkeypatch.setattr(dashscope.base.Upstream, "recv", observe_timeout)
+    tts = build("ws", "tts", route="qwen.tts.ws", timeout_seconds=timeout_seconds)
+    audio, output = gather_output()
+    asyncio.run(tts.synthesize(collect_text("first"), output))
+
+    assert waits == [first_timeout, timeout_seconds]
+    assert len(sockets) == 2 and all(socket.closed for socket in sockets)
+    assert b"".join(audio) == b"\x01\x00"
 
 
 def test_dashscope_streaming_tts_empty_audio(monkeypatch):

@@ -13,6 +13,7 @@ from pydantic import Field
 
 from ..audio import pcm_wav
 from ..errors import GatewayError
+from .. import timing
 from . import base
 
 KNOWN_EVENTS = {"connected_success", "task_started", "task_continued",
@@ -78,6 +79,7 @@ class StreamingASR(base.STT):
             await expect(ws, "connected_success", "STT", seconds)
             await ws.send(json.dumps(start, ensure_ascii=False))
             await expect(ws, "task_started", "STT", seconds)
+            timing.mark("stt_ready")
             # The device may start recording only once upstream accepts audio.
             await ready()
             parts: dict[int, str] = {}
@@ -194,6 +196,7 @@ class StreamingTTS(base.TTS):
             await expect(ws, "connected_success", "TTS", seconds)
             await ws.send(json.dumps({"event": "task_start", **task_settings(config)}, ensure_ascii=False))
             await expect(ws, "task_started", "TTS", seconds)
+            timing.mark("tts_ready")
             finish_sent = False
 
             async def send():

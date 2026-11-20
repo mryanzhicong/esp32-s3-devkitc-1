@@ -11,6 +11,7 @@ import logging
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from .. import timing
 from ..config import WS_MAX_RECORD_SECONDS
 from ..errors import GatewayError, failure_details, identity, public_error
 from ..runtime import Runtime, Session, Turn
@@ -31,6 +32,7 @@ class Connection:
         self.max_record_seconds = min(self.server["max_record_seconds"], WS_MAX_RECORD_SECONDS)
         self.phase = "idle"
         self.task: asyncio.Task | None = None
+        self.timeline: timing.Timeline | None = None
         self.reserved: Turn | None = None
         self.send_lock = asyncio.Lock()
         self.credit = asyncio.Condition()
@@ -52,8 +54,14 @@ class Connection:
             if self.task is not None:
                 self.task.cancel()
                 await asyncio.gather(self.task, return_exceptions=True)
+                if self.timeline is not None and "end" not in self.timeline.points:
+                    # A task cancelled before its first step never enters run_turn.
+                    with timing.turn(self.timeline):
+                        if self.timeline.status == "ok":
+                            self.timeline.status = "cancelled"
         finally:
             self.task = None
+            self.timeline = None
             self.release()
         self.reset()
 
@@ -93,35 +101,39 @@ class Connection:
             reply = await self.pipeline.respond(session.history, text, self.send_audio)
         # An explicit end lets the device play a final prebuffer below its threshold.
         await self.control("audio_end", bytes=self.sent)
+        timing.mark("audio_end")
         async with self.credit, asyncio.timeout(ACK_TIMEOUT):
             await self.credit.wait_for(lambda: self.played == self.sent)
         session.commit(text, reply, self.assistant["history_turns"])
         return reply
 
-    async def run_turn(self, session: Session, text: str | None, captions: bool):
-        error, reply = None, ""
-        try:
-            async with asyncio.timeout(self.server["turn_timeout_seconds"]):
-                if text is None:
-                    async with asyncio.timeout(self.max_record_seconds + 30):
-                        text = await self.pipeline.recognize(INPUT_RATE, self.audio_input(), self.recording_ready)
-                reply = await self.respond(text, session, captions)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            error = public_error(exc)
-            logger.warning("Voice turn failed: phase=%s input_bytes=%d sent_bytes=%d ack_bytes=%d details=%r",
-                           self.phase, self.received, self.sent, self.played,
-                           failure_details(exc, self.secrets))
-        finally:
-            self.phase = "idle"
-            self.input_ready = False
-            self.release()
-        if error:
-            await self.control("error", code=error.code, message=str(error))
-            await self.socket.close(code=1011)
-        else:
-            await self.control("done", reply=reply)
+    async def run_turn(self, session: Session, text: str | None, captions: bool,
+                       timeline: timing.Timeline):
+        with timing.turn(timeline):
+            error, reply = None, ""
+            try:
+                async with asyncio.timeout(self.server["turn_timeout_seconds"]):
+                    if text is None:
+                        async with asyncio.timeout(self.max_record_seconds + 30):
+                            text = await self.pipeline.recognize(INPUT_RATE, self.audio_input(), self.recording_ready)
+                    reply = await self.respond(text, session, captions)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                error = public_error(exc)
+                timeline.status = error.code
+                logger.warning("Voice turn failed: phase=%s input_bytes=%d sent_bytes=%d ack_bytes=%d details=%r",
+                               self.phase, self.received, self.sent, self.played,
+                               failure_details(exc, self.secrets))
+            finally:
+                self.phase = "idle"
+                self.input_ready = False
+                self.release()
+            if error:
+                await self.control("error", code=error.code, message=str(error))
+                await self.socket.close(code=1011)
+            else:
+                await self.control("done", reply=reply)
 
     async def start(self, command: dict):
         if self.phase != "idle" or (self.task and not self.task.done()):
@@ -134,11 +146,13 @@ class Connection:
             text = text.strip()
         elif command.get("sample_rate") != INPUT_RATE or command.get("channels") != 1:
             raise GatewayError("PROTOCOL", "Recording must be 16 kHz mono PCM16")
+        timeline = timing.Timeline("ws", self.pipeline.routes, voice=text is None)
         self.reserved = self.runtime.reserve(self.identifier)
+        self.timeline = timeline
         self.reset()
         self.phase = "recording" if text is None else "responding"
         self.task = asyncio.create_task(self.run_turn(
-            self.reserved.session, text, command.get("captions") is True))
+            self.reserved.session, text, command.get("captions") is True, timeline))
 
     async def recording_frame(self, data: bytes):
         if self.phase != "recording" or not self.input_ready or not data \
@@ -181,6 +195,7 @@ class Connection:
                 if kind in ("start", "text"):
                     await self.start(command)
                 elif kind == "finish" and self.phase == "recording" and self.input_ready:
+                    self.timeline.mark("record_end")
                     self.phase = "finishing"
                     async with asyncio.timeout(3):
                         await self.audio.put(None)
@@ -191,6 +206,10 @@ class Connection:
                     await self.control("cancelled")
                 else:
                     raise GatewayError("PROTOCOL", "Unexpected control message")
+        except Exception as exc:
+            if self.timeline and self.task and not self.task.done():
+                self.timeline.status = public_error(exc).code
+            raise
         finally:
             await self.stop_turn()
 
