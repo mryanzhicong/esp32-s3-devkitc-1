@@ -35,7 +35,7 @@ $env:ESPTOOL_BAUD = '460800'
 python fonts/flash_font.py --port $port
 ```
 
-脚本会校验原版字体的 SHA-256，生成 `build/tft-font.bin`，核对板上的字体分区地址和大小，再写入 `0x810000`。这个命令会自动生成镜像。只想生成文件时，运行不带 `--port` 的 `python fonts/flash_font.py`。
+脚本会校验原版字体的 SHA-256，生成 `build/tft-font.bin`，核对板上的字体分区地址和大小，再写入 `partitions.csv` 指定的地址。当前 OTA 分区表的字体地址为 `0x1010000`。这个命令会自动生成镜像。只想生成文件时，运行不带 `--port` 的 `python fonts/flash_font.py`。
 
 波特率设置对当前 PowerShell 会话生效。镜像约 8.26 MB，压缩后仍需传输约 5.59 MB。默认 `115200` 的一次实测耗时约 8 分 19 秒。若 `460800` 写入不稳定，可改回 `115200` 再执行。
 

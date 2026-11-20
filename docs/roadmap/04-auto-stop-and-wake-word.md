@@ -1,6 +1,6 @@
 # 计划 04：说完自动结束与唤醒词
 
-状态：方案，待确认后实施。日期：2026-11-20。依赖：[01 OTA](01-ota.md)（`model` 分区）、[02 协议 v2](02-protocol-v2.md)（`end_mode`、`speech_end`、`turn_id`、单轮失败不断开）。
+状态：方案，待确认后实施。日期：2026-11-20。依赖：[01 OTA](../01-ota/01-ota.md)（`model` 分区）、[02 协议 v2](02-protocol-v2.md)（`end_mode`、`speech_end`、`turn_id`、单轮失败不断开）。
 
 分两个阶段：
 
@@ -91,7 +91,7 @@
 | 音频前端 | AFE 输入格式 `"M"`（只有麦克风），`AFE_TYPE_SR`、`AFE_MODE_LOW_COST`，启用 VAD（`vadnet1_medium`，约 288 KB）和 WakeNet；降噪（NS）作为可选项 |
 | 回声消除 | `"MR"` 需要一路与扬声器时间对齐的参考信号。本板没有硬件回采，扬声器采样率又会变化，**本计划不做回声消除**：播放期间关闭唤醒检测（`disable_wakenet`），所以说话打断播放仍然只能靠按键 |
 | 许可 | ESPRESSIF MIT，在乐鑫芯片上可以免费用于个人和商业用途。定制唤醒词需要联系乐鑫付费训练，周期 2–3 周 |
-| 分区 | 分区名必须是 `model`，`idf.py flash` 会自动写入 `srmodels.bin`；`idf.py app-flash` 和 OTA 都不会更新模型。[01](01-ota.md) 中预留了 3 MiB |
+| 分区 | 分区名必须是 `model`，`idf.py flash` 会自动写入 `srmodels.bin`；`idf.py app-flash` 和 OTA 都不会更新模型。[01](../01-ota/01-ota.md) 中预留了 3 MiB |
 
 ### 3.2 固件设计
 
