@@ -16,6 +16,9 @@ constexpr int CaptionWidth = 208;
 constexpr int CaptionLines = 3;
 constexpr int CaptionLineSpacing = 2;
 constexpr uint32_t QrPaper = 0xFFFFFF;
+// The default hotspot QR fits at 3 px per module on this canvas.
+constexpr int QrCanvasSize = 111;
+constexpr int QrTileSize = 119;
 
 lv_obj_t *box(lv_obj_t *parent, int x, int y, int width, int height,
               uint32_t color, int radius = 0) {
@@ -224,20 +227,20 @@ void View::connection(const char *ssid, const char *address, const char *qrPaylo
   const bool newPage = page_ != Page::Connection;
   if (newPage) {
     start(Page::Connection);
-    label(screen_, 12, 29, 216, fonts_.title, Text, "设备连接");
-    qrTile_ = box(screen_, 66, 62, 108, 108, QrPaper);
+    label(screen_, 12, 28, 216, fonts_.title, Text, "设备连接");
+    qrTile_ = box(screen_, (Size - QrTileSize) / 2, 59, QrTileSize, QrTileSize, QrPaper);
     qr_ = lv_qrcode_create(qrTile_);
-    lv_qrcode_set_size(qr_, 96);
+    lv_qrcode_set_size(qr_, QrCanvasSize);
     lv_qrcode_set_light_color(qr_, lv_color_white());
     lv_qrcode_set_dark_color(qr_, lv_color_black());
     lv_qrcode_set_quiet_zone(qr_, true);
     lv_obj_center(qr_);
     qrError_ = label(screen_, 12, 102, 216, fonts_.body, Warning, "二维码不可用");
-    ssid_ = label(screen_, 12, 174, 216, fonts_.body, Text, "");
+    ssid_ = label(screen_, 12, 181, 216, fonts_.body, Text, "");
     lv_obj_set_height(ssid_, lv_font_get_line_height(fonts_.body));
     lv_label_set_long_mode(ssid_, LV_LABEL_LONG_DOT);
-    address_ = label(screen_, 12, 194, 216, fonts_.body, Accent, "");
-    wifi_ = label(screen_, 12, 214, 216, fonts_.body, Secondary, "");
+    address_ = label(screen_, 12, 199, 216, fonts_.body, Accent, "");
+    wifi_ = label(screen_, 12, 217, 216, fonts_.body, Secondary, "");
     lv_label_set_long_mode(address_, LV_LABEL_LONG_CLIP);
     lv_label_set_long_mode(wifi_, LV_LABEL_LONG_CLIP);
   }
