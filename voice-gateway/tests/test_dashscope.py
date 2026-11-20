@@ -291,6 +291,26 @@ def tts_socket(frames=(), *, rejected=False):
     return lambda: FakeSocket(reply)
 
 
+@pytest.mark.parametrize(("message", "extra"), [
+    ("[tts:]Engine return error code: 418", {"tts_engine_code": 418}),
+    ("Request format is invalid!", {"tts_reason": "invalid_request_format"}),
+    ("Text request limit violated, expected 1.", {"tts_reason": "text_request_limit"}),
+    ("[tts:]Engine return error code: 418 private reply", {}),
+])
+def test_dashscope_tts_failure_details_are_bounded(message, extra):
+    from gateway.providers.dashscope import checked
+
+    with pytest.raises(GatewayError) as caught:
+        checked({"header": {"event": "task-failed", "task_id": "turn1",
+                            "error_code": "InvalidParameter", "error_message": message}}, "TTS")
+    assert caught.value.code == "PROVIDER_REJECTED"
+    assert caught.value.diagnostics == {
+        "provider": "TTS", "event": "task-failed", "task_id": "turn1",
+        "error_code": "InvalidParameter", **extra,
+    }
+    assert message not in failure_details(caught.value, [])
+
+
 def test_dashscope_streaming_tts_protocol(monkeypatch):
     audio_sent = []
 

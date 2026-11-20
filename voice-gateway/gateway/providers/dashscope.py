@@ -13,6 +13,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import uuid
 from collections.abc import AsyncIterator
 from time import monotonic
@@ -31,6 +32,11 @@ logger = logging.getLogger("uvicorn.error")
 KNOWN_EVENTS = {"task-started", "task-finished", "task-failed", "result-generated"}
 MAX_SENTENCES = 128
 MAX_TRANSCRIPT = 4000
+TTS_ENGINE_ERROR = re.compile(r"\[tts:\]Engine return error code: ([0-9]{1,6})")
+TTS_ERROR_REASONS = {
+    "Request format is invalid!": "invalid_request_format",
+    "Text request limit violated, expected 1.": "text_request_limit",
+}
 StreamingTTSRate = Literal[8000, 16000, 22050, 24000, 44100, 48000]
 HttpTTSRate = Literal[8000, 12000, 16000, 22050, 24000, 44100, 48000]
 
@@ -56,11 +62,17 @@ def checked(value: dict, label: str) -> dict:
         raise GatewayError("PROVIDER_PROTOCOL", f"{label} returned invalid event")
     if event != "task-failed":
         return value
-    # Never keep error_message: it may repeat user text or account details.
+    # Upstream messages can contain user text. Keep only known errors or a
+    # numeric engine code, never the provider's full error_message.
     diagnostics = {"provider": label, "event": event if event in KNOWN_EVENTS else "unknown"}
     for key in ("error_code", "task_id"):
         if identifier := base.safe_id(header.get(key)):
             diagnostics[key] = identifier
+    if label == "TTS" and isinstance(detail := header.get("error_message"), str):
+        if reason := TTS_ERROR_REASONS.get(detail.strip()):
+            diagnostics["tts_reason"] = reason
+        elif match := TTS_ENGINE_ERROR.fullmatch(detail.strip()):
+            diagnostics["tts_engine_code"] = int(match[1])
     raise GatewayError("PROVIDER_REJECTED", f"{label} rejected the request", diagnostics=diagnostics)
 
 
