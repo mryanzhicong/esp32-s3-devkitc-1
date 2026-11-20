@@ -1,6 +1,6 @@
 # TFT 界面改版方案
 
-状态：模拟器、便携固件和语音网关已接入。表盘、环境、连接页和对话流程可在 [LVGL + SDL 模拟器](../simulator/README.md) 中预览，实板验证见下方第 7 步。[设备控制器](../firmware/main/app/controller.cpp) 将实测状态传给共享的 [TFT 页面](../firmware/main/display/tft_ui.cpp)。
+状态：模拟器、便携固件和语音网关已接入。表盘、环境、连接页和对话流程可在 [LVGL + SDL 模拟器](../../simulator/README.md) 中预览，实板验证见下方第 7 步。[设备控制器](../../firmware/main/app/controller.cpp) 将实测状态传给共享的 [TFT 页面](../../firmware/main/display/tft_ui.cpp)。
 
 ## 改版前的硬件和固件条件
 
@@ -91,7 +91,7 @@
 
 ## 字体
 
-使用官方字体包中的 [HarmonyOS Sans SC Medium](../firmware/fonts/README.md) TTF 文件，8,227,312 字节，共 29,221 个字形，可以覆盖识别文本和回复文本中出现的汉字。
+使用官方字体包中的 [HarmonyOS Sans SC Medium](../../firmware/fonts/README.md) TTF 文件，8,227,312 字节，共 29,221 个字形，可以覆盖识别文本和回复文本中出现的汉字。
 
 - 存放：从 `storage` 分区划出 10 MB 作为 `font` 分区，字体单独烧录，更新固件时不用重新烧字体。分区开头放原始 TTF，之后放协议全文。
 - 读取：固件启用 `LV_FREETYPE_USE_LVGL_PORT`，为 `font` 分区注册只读 `F:` 盘符。文件只暴露 TTF 的字节范围，`read` 通过 `esp_partition_read` 读取，`seek` 和 `tell` 使用文件内偏移。布局代码使用模拟器和固件各自传入的字体。
@@ -104,7 +104,7 @@
 - 图形库：LVGL 9，通过 `esp_lvgl_port` 接入，复用现有 `esp_lcd` 面板驱动。抗锯齿、圆弧、动画和局部刷新由 LVGL 提供。我估计会增加几百 KB 应用大小，接入后实测。
 - 刷新：两块 240 × 40 的 DMA 缓冲轮流使用，约 38 KB 内部内存。LVGL 只重画变化的区域，表盘每秒只刷新数字区域。
 - 栈：FreeType 灰阶光栅化可能在调用任务的栈上分配 16 KiB。LVGL 任务使用 28 KiB 内部 RAM 栈。字体经 Flash 内存映射读取，字形由 LVGL 按需渲染。实板验证时从串口日志读取最低剩余栈。
-- SPI 时钟：当前固件将 40 MHz 作为试验配置。理论整帧传输时间约 23 ms，实际帧率待测。出现花屏、错色时可在 [板级配置](../firmware/main/board/board_config.h) 改回 13.33 MHz。
+- SPI 时钟：当前固件将 40 MHz 作为试验配置。理论整帧传输时间约 23 ms，实际帧率待测。出现花屏、错色时可在 [板级配置](../../firmware/main/board/board_config.h) 改回 13.33 MHz。
 - 字幕数据：
   - HTTP 从 `X-Transcript-Base64`、`X-Reply-Base64` 响应头取字幕，用实际写入播放设备的 PCM 与 WAV 总长度计算进度。
   - WebSocket 收到 `transcript` 后显示识别文本。便携固件请求 `captions: true`，网关在送入 TTS 前发送 `reply_text` 片段，播放结束后以 `done.reply` 补齐全文。固件在收到 `audio_end` 前按已播放时长估算字幕位置，收到总字节数后按 PCM 进度计算。文本缓冲位于 PSRAM。
@@ -112,10 +112,10 @@
 
 ## 实施计划
 
-1. 取得字体：已完成。官方 TTF 和协议全文已放到 [firmware/fonts](../firmware/fonts/README.md)，协议允许随软件和硬件分发未修改的字体。
-2. 电脑模拟器：已搭建 [LVGL + SDL 环境](../simulator/README.md)，可用原版字体生成表盘、环境、连接三页和对话各阶段的截图。
+1. 取得字体：已完成。官方 TTF 和协议全文已放到 [firmware/fonts](../../firmware/fonts/README.md)，协议允许随软件和硬件分发未修改的字体。
+2. 电脑模拟器：已搭建 [LVGL + SDL 环境](../../simulator/README.md)，可用原版字体生成表盘、环境、连接三页和对话各阶段的截图。
 3. 底层改造：已接入 LVGL、双 DMA 缓冲、`font` 分区、字体烧录脚本、FreeType 和只读 `lv_fs` 驱动。字体缺失或加载失败时显示烧录提示。首次升级须写入新分区表和应用，再单独写入字体。NVS 和应用分区地址保留。
 4. 页面和按键：已接入板载数据、三个常驻页面、首次配网入口及新按键映射。
 5. 对话和字幕：已接入录音、真实音量、HTTP 字幕及 WebSocket 流式字幕，支持打断、翻页和回看。
 6. 设备联动：已接入设置提示、变暗与唤醒、灯光跟随语音、开机初始化检查和两处字体版权声明。
-7. 上板验证待完成。使用 [固件说明](../firmware/README.md) 烧录，验证两种网关模式、配网二维码、40 MHz SPI 显示质量与帧率、汉字首次渲染耗时、PSRAM 峰值、缓存命中率、180° 旋转，以及字体缺失时的烧录提示。
+7. 上板验证待完成。使用 [固件说明](../../firmware/README.md) 烧录，验证两种网关模式、配网二维码、40 MHz SPI 显示质量与帧率、汉字首次渲染耗时、PSRAM 峰值、缓存命中率、180° 旋转，以及字体缺失时的烧录提示。

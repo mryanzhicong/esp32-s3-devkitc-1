@@ -1,6 +1,6 @@
 # 便携版固件
 
-目标板为 ESP32-S3-DevKitC-1 v1.1（N32R16V），配套 2026-11-15 版载板。使用 ESP-IDF 6.1，引脚以[接线与电源](../docs/wiring.md)为准。
+目标板为 ESP32-S3-DevKitC-1 v1.1（N32R16V），配套 2026-11-15 版载板。使用 ESP-IDF 6.1，引脚以[接线与电源](../docs/hardware/wiring.md)为准。
 
 1. 复制 `config.h.example` 为 `config.h`，填写 `HTTP_URL`（HTTPS）、`WS_URL`（WSS）和共用的 `DEVICE_TOKEN`。旧配置请把 `URL` 按协议移到对应字段。默认选 WSS，刷入后可在「设备设置 → 声音与语音 → AI 网关协议」切换，成功后立即生效并保存。只配置 HTTPS 时，在管理页选择 HTTP。
 2. 从仓库根目录进入 `firmware/`，运行 `idf.py build`。首次烧录或升级 TFT 界面时，按[字体烧录流程](fonts/README.md#烧录字体)依次写入应用、分区表和字体。可以用 `idf.py -p COM端口 monitor --no-reset` 查看日志。
@@ -32,4 +32,4 @@ Flash 的 `font` 分区为 10 MiB，保存原版 TTF 和许可全文。剩余 `s
 
 页面源文件是 [main/web/index.html](main/web/index.html)，CSS 和 JS 内联。构建时 `main/web/gzip_page.py` 在 CMake 配置阶段生成 `main/web/index.html.gz`，通过 `EMBED_FILES` 嵌入固件，`rootHandler` 返回 `Content-Encoding: gzip`。修改页面后直接 `idf.py build`；`index.html.gz` 是生成文件，不提交。用 `curl` 检查页面时加 `--compressed`。
 
-不连接设备也能预览：直接打开 `main/web/index.html`（`file://` 自动启用模拟数据），或打开 [docs 预览入口](../docs/web-ui-preview.html)。模拟模式支持断线、下次保存失败和深浅色切换；URL 加 `?clean=1` 隐藏调试条，`?theme=light` 强制浅色，`?font=large` 模拟大字号，`?offline=1` 模拟断线。真实管理页只在设备热点内可访问。
+不连接设备也能预览：直接打开 `main/web/index.html`（`file://` 自动启用模拟数据），或打开 [docs 预览入口](../docs/ui/web-ui-preview.html)。模拟模式支持断线、下次保存失败和深浅色切换；URL 加 `?clean=1` 隐藏调试条，`?theme=light` 强制浅色，`?font=large` 模拟大字号，`?offline=1` 模拟断线。真实管理页只在设备热点内可访问。

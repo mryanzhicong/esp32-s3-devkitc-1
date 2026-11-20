@@ -1,6 +1,6 @@
 # 便携版生产记录
 
-本目录保存 **2026-11-15** 版载板的生产交付文件及 **2026-11-16** 补充的原理图和 DFM 报告。硬件概览见[便携版载板](../../README.md)，实物验证见[整机验收](../../docs/acceptance.md)。
+本目录保存 **2026-11-15** 版载板的生产交付文件及 **2026-11-16** 补充的原理图和 DFM 报告。硬件概览见[便携版载板](../../README.md)，实物验证见[整机验收](../../docs/testing/acceptance.md)。
 
 ## 文件清单
 
@@ -8,7 +8,7 @@
 | --- | --- |
 | [Gerber ZIP](esp32-s3-devkitc-1-portable_Gerber_2026-11-15.zip) | EDA 直接导出的制板包，含上下铜层、阻焊、丝印、钻孔和板框 |
 | [BOM 工作簿](esp32-s3-devkitc-1-portable_BOM.xlsx) | 空工作表，采购料号和数量待补录 |
-| [原理图 PDF](esp32-s3-devkitc-1-portable_Schematic1_2026-11-16.pdf) | 含原理图和 EDA 元件清单，装配用料见[模块和连接件](../../docs/assembly.md#模块和连接件) |
+| [原理图 PDF](esp32-s3-devkitc-1-portable_Schematic1_2026-11-16.pdf) | 含原理图和 EDA 元件清单，装配用料见[模块和连接件](../../docs/hardware/assembly.md#模块和连接件) |
 | [嘉立创 DFM 报告](嘉立创DFM分析检测报告_MP20261116_190255.pdf) | PCB 可制造性检查记录 |
 
 ## 版本信息
@@ -38,4 +38,4 @@ Gerber ZIP 通过完整性检查。51 个过孔与两层铜盘同心，8 个机�
 | DFM 报告配置 | 有铅喷锡、绿色阻焊、白色字符 |
 | 实际下单工艺 | 板材、板厚、铜厚、颜色、表面处理及数量待按订单确认 |
 
-[机械尺寸](../../docs/mechanical.md) · [整机验收](../../docs/acceptance.md)
+[机械尺寸](../../docs/hardware/mechanical.md) · [整机验收](../../docs/testing/acceptance.md)

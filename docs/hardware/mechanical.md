@@ -1,6 +1,6 @@
 # 便携版机械尺寸
 
-尺寸依据[PCB 原生文件](../hardware/design/esp32-s3-devkitc-1-portable/pcb/PCB1.epcb2)和 [Gerber 制板包](../hardware/fabrication/esp32-s3-devkitc-1-portable_Gerber_2026-11-15.zip)。
+尺寸依据[PCB 原生文件](../../hardware/design/esp32-s3-devkitc-1-portable/pcb/PCB1.epcb2)和 [Gerber 制板包](../../hardware/fabrication/esp32-s3-devkitc-1-portable_Gerber_2026-11-15.zip)。
 
 ## 板框与孔位
 

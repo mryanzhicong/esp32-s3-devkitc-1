@@ -1,6 +1,6 @@
 # 手机管理页改版方案
 
-状态：已实施（2026-11-19），已编译烧录并真机实测通过（2026-11-20）。页面源文件见 [firmware/main/web/index.html](../firmware/main/web/index.html)，实施记录见文末；原方案记录的现有页面见 [provisioning.cpp](../firmware/main/network/provisioning.cpp)（`kPage` 已移除），使用方式见[固件说明](../firmware/README.md)。
+状态：已实施（2026-11-19），已编译烧录并真机实测通过（2026-11-20）。页面源文件见 [firmware/main/web/index.html](../../firmware/main/web/index.html)，实施记录见文末；原方案记录的现有页面见 [provisioning.cpp](../../firmware/main/network/provisioning.cpp)（`kPage` 已移除），使用方式见[固件说明](../../firmware/README.md)。
 
 ## 现状问题
 
@@ -69,7 +69,7 @@ Wi-Fi 状态放在时间卡片右侧：上方是大号 Wi-Fi 图标，下方两�
 | RGB 灯开关 | 下拉框 | 开关 |
 | 屏幕旋转、AI 网关协议 | 下拉框 | 分段按钮（`0°｜180°`、`HTTP｜WebSocket`） |
 | 背光关闭时间（8 档：15 秒–30 分钟 + 常亮） | 下拉框 | 横向选项按钮 |
-| RGB 颜色（9 种） | 文字下拉框 | 色块，颜色取自 [rgb_light.cpp](../firmware/main/devices/rgb_light.cpp) |
+| RGB 颜色（9 种） | 文字下拉框 | 色块，颜色取自 [rgb_light.cpp](../../firmware/main/devices/rgb_light.cpp) |
 
 音量、扬声器、AI 语音已经移到首页快捷控制（音量滑块、静音、AI 按钮），设置页不再重复；AI 网关协议只在设置页修改，首页只显示当前协议状态。
 
@@ -129,13 +129,13 @@ RGB 灯关闭时，颜色和亮度控件变灰，但仍可调整。RGB 颜色色
 2. 按反馈调整设计。
 3. 接入真实接口，拆分页面文件，加入 gzip 嵌入。
 4. 编译烧录后在手机上测试：配网、热点设置、每个设置项保存、断线重连，以及"屏幕适配"中列出的宽度和字号。
-5. 更新[固件说明](../firmware/README.md)中的网页使用说明。
+5. 更新[固件说明](../../firmware/README.md)中的网页使用说明。
 
 ## 实施记录
 
 2026-11-19 完成接入与文档更新。
 
-- 页面：[firmware/main/web/index.html](../firmware/main/web/index.html)，CSS/JS 内联；带模拟数据模式（`file://` 自动启用，或 `?mock=1`），可切换断线、保存失败、深浅色和大字号。
+- 页面：[firmware/main/web/index.html](../../firmware/main/web/index.html)，CSS/JS 内联；带模拟数据模式（`file://` 自动启用，或 `?mock=1`），可切换断线、保存失败、深浅色和大字号。
 - 预览入口：[web-ui-preview.html](web-ui-preview.html)。模拟数据覆盖首页、设置、网络、设备四个标签，以及骨架屏、断线和保存失败。
 - 构建：`main/web/gzip_page.py` 在 CMake 配置阶段生成 `main/web/index.html.gz`，`EMBED_FILES "web/index.html.gz"` 嵌入；`rootHandler` 返回 `Content-Encoding: gzip`。生成文件已加入 `.gitignore`。
 - 实测大小：原始 90,440 字节，gzip 21,641 字节（约 4.2:1）。原方案估计 25 KB / 8 KB 偏乐观；页面源码可读性优先，服务端实际传输约 19 KB。
