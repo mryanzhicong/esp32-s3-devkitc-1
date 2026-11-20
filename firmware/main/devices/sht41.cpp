@@ -4,9 +4,10 @@
 #include "devices/i2c_bus.h"
 #include "driver/i2c_master.h"
 #include "core/helpers.h"
-#include <math.h>
 
 namespace {
+constexpr float kTemperatureOffsetC = -3.5f;
+constexpr float kHumidityOffsetPercent = 7.0f;
 i2c_master_dev_handle_t sht41 = nullptr;
 IndoorReading latest;
 uint32_t lastRead = 0 - AppSettings::SENSOR_READ_MS;
@@ -65,8 +66,10 @@ void Sensors::update(uint32_t now) {
   if (crc8(data) != data[2] || crc8(data + 3) != data[5]) { reportStatus(); return; }
   const uint16_t t = (uint16_t(data[0]) << 8) | data[1];
   const uint16_t h = (uint16_t(data[3]) << 8) | data[4];
-  latest.temperature = -45.0f + 175.0f * t / 65535.0f;
-  latest.humidity = fmaxf(0.0f, fminf(100.0f, -6.0f + 125.0f * h / 65535.0f));
+  const float rawTemperature = -45.0f + 175.0f * t / 65535.0f;
+  const float rawHumidity = clamp_value(-6.0f + 125.0f * h / 65535.0f, 0.0f, 100.0f);
+  latest.temperature = rawTemperature + kTemperatureOffsetC;
+  latest.humidity = clamp_value(rawHumidity + kHumidityOffsetPercent, 0.0f, 100.0f);
   latest.connected = latest.valid = true;
   reportStatus();
 }
