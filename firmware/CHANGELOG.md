@@ -2,6 +2,9 @@
 
 ```spec
 %changelog
+* Sat Nov 21 2026 DevKitC-Portable - 1.1.3
+- SHT41 湿度补偿下调 3 个百分点，由 +7 调整为 +4。
+
 * Sat Nov 21 2026 DevKitC-Portable - 1.1.2
 - 构建时自动把当前版本的更新说明编入固件，连接设备热点即可离线查看。
 - 待安装版本的更新说明继续从 OTA 服务器清单读取。

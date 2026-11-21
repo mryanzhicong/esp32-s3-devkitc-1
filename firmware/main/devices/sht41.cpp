@@ -7,7 +7,7 @@
 
 namespace {
 constexpr float kTemperatureOffsetC = -3.5f;
-constexpr float kHumidityOffsetPercent = 7.0f;
+constexpr float kHumidityOffsetPercent = 4.0f;
 i2c_master_dev_handle_t sht41 = nullptr;
 IndoorReading latest;
 uint32_t lastRead = 0 - AppSettings::SENSOR_READ_MS;
