@@ -2,11 +2,14 @@
 #include "core/config.h"
 #include "voice/ws_transport.h"
 #include "voice/captions.h"
+#include "voice/commands.h"
+#include "voice/device_context.h"
 #include "core/helpers.h"
 #include "core/task_config.h"
 #include "voice/session.h"
 #include "audio/speaker.h"
 #include "audio/microphone.h"
+#include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_websocket_client.h"
@@ -23,6 +26,11 @@ constexpr size_t kJsonBytes = VoiceFormat::CONTROL_BYTES;
 constexpr EventBits_t kConnected = BIT0, kReady = BIT1, kRecordingReady = BIT2;
 constexpr EventBits_t kCancelled = BIT3;
 constexpr uint32_t kCancelTimeoutMs = 2000;
+// The device waits this long for hello_ack before acting as a v1 device.
+constexpr uint32_t kHelloTimeoutMs = 5000;
+constexpr size_t CommandIdBytes = 32;
+constexpr size_t CommandNameBytes = 32;
+constexpr size_t CommandArgsBytes = 256;
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 VoiceSession conversation;
 TaskHandle_t worker = nullptr;
@@ -45,6 +53,32 @@ bool acknowledgementsEnabled = false, acknowledgementSending = false;
 uint32_t acknowledgementBytes = 0;
 uint8_t messageOpcode = 0;
 
+// Protocol v2 negotiation. All fields are guarded by lock and reset on every
+// new WebSocket connection, because hello must be sent again per connection.
+bool helloRequested = false;   // ready advertised v2 and hello was sent
+bool helloResolved = false;    // hello_ack handled, or the 5 s window passed
+bool protocolV2 = false;       // hello_ack accepted protocol 2
+bool capTurnId = false, capKeepAlive = false, capContext = false;
+bool capCommands = false, capSpeechEnd = false;
+bool keepAliveError = false;   // the turn ended with error, the link stays up
+uint32_t helloSentAt = 0;
+uint32_t turnCounter = 0;
+char currentTurnId[33] = {};
+struct PendingCommand {
+  bool used = false;
+  bool invalidArgs = false;
+  char id[CommandIdBytes + 1] = {};
+  char name[CommandNameBytes + 1] = {};
+  char args[CommandArgsBytes + 1] = {};
+};
+PendingCommand pendingCommand;
+
+bool sendText(const char *text);
+void sendHello();
+void sendCommandResult(const char *turnId, const char *id, bool ok, const cJSON *data,
+                       const char *error);
+bool staleTurnMessage(const char *type, const cJSON *root);
+
 #if APP_DIAGNOSTICS_ENABLED
 // Callbacks only update this bounded snapshot. The main task prints it.
 struct Diagnostics {
@@ -52,6 +86,9 @@ struct Diagnostics {
   uint32_t thinking = 0, transcripts = 0, audioStarts = 0, audioEnds = 0, serverDone = 0;
   uint32_t failures = 0, turnStartedAt = 0;
   uint32_t lastRate = 0, lastBytes = 0, lastWindow = 0;
+  uint32_t helloAcks = 0, commands = 0, commandResults = 0, turnFiltered = 0;
+  uint8_t protocol = 1;
+  uint8_t capabilities = 0;
   bool connected = false;
   char failure[32] = {};
 };
@@ -88,15 +125,17 @@ bool cancelled() {
   portEXIT_CRITICAL(&lock);
   return value;
 }
-void fail(const char *message, const char *diagnosticMessage = nullptr) {
+void fail(const char *message, const char *diagnosticMessage = nullptr, bool allowKeepAlive = false) {
 #if APP_DIAGNOSTICS_ENABLED
   char failure[sizeof(diagnostics.failure)] = {};
   snprintf(failure, sizeof(failure), "%.31s",
            diagnosticMessage ? diagnosticMessage : message);
 #endif
   portENTER_CRITICAL(&lock);
-  if (conversation.status.workerActive && !fault && !cancelRequested) {
-    fault = true; conversation.transition(VoiceStage::Error, uptime_ms(), message);
+  if (conversation.status.workerActive && !fault && !keepAliveError && !cancelRequested) {
+    keepAliveError = allowKeepAlive && protocolV2 && capKeepAlive;
+    fault = !keepAliveError;
+    conversation.transition(VoiceStage::Error, uptime_ms(), message);
 #if APP_DIAGNOSTICS_ENABLED
     ++diagnostics.failures;
     memcpy(diagnostics.failure, failure, sizeof(failure));
@@ -104,13 +143,75 @@ void fail(const char *message, const char *diagnosticMessage = nullptr) {
   }
   portEXIT_CRITICAL(&lock);
 }
-bool failed() {
-  portENTER_CRITICAL(&lock); const bool result = fault; portEXIT_CRITICAL(&lock);
-  return result;
-}
 void capture(const int16_t *samples, size_t frames, void *) {
   portENTER_CRITICAL(&lock);
   if (captureEnabled) conversation.capture(samples, frames);
+  portEXIT_CRITICAL(&lock);
+}
+
+bool turnScoped(const char *type) {
+  static const char *const types[] = {"recording", "thinking", "transcript", "reply_text",
+                                      "audio_start", "audio_end", "done", "error",
+                                      "speech_end", "command"};
+  for (const char *item : types)
+    if (!strcmp(type, item)) return true;
+  return false;
+}
+
+// In v2 the gateway echoes the turn id on every turn-scoped message. Messages
+// that belong to an earlier turn are dropped; a missing id is not a mismatch.
+bool staleTurnMessage(const char *type, const cJSON *root) {
+  portENTER_CRITICAL(&lock);
+  const bool check = protocolV2 && capTurnId && currentTurnId[0];
+  char current[sizeof currentTurnId] = {};
+  if (check) memcpy(current, currentTurnId, sizeof current);
+  portEXIT_CRITICAL(&lock);
+  if (!check || !turnScoped(type)) return false;
+  const cJSON *turn = cJSON_GetObjectItemCaseSensitive(root, "turn_id");
+  if (!cJSON_IsString(turn) || !strcmp(turn->valuestring, current)) return false;
+#if APP_DIAGNOSTICS_ENABLED
+  portENTER_CRITICAL(&lock); ++diagnostics.turnFiltered; portEXIT_CRITICAL(&lock);
+#endif
+  return true;
+}
+
+bool turnIdForMessage(char *out, size_t size) {
+  portENTER_CRITICAL(&lock);
+  const bool enabled = protocolV2 && capTurnId && currentTurnId[0];
+  if (enabled) snprintf(out, size, "%s", currentTurnId);
+  portEXIT_CRITICAL(&lock);
+  return enabled;
+}
+
+// A turn ends early on a connection fault or on a kept-alive gateway error.
+bool turnAborted() {
+  portENTER_CRITICAL(&lock);
+  const bool aborted = fault || keepAliveError;
+  portEXIT_CRITICAL(&lock);
+  return aborted;
+}
+
+bool helloPending() {
+  portENTER_CRITICAL(&lock);
+  const bool pending = helloRequested && !helloResolved;
+  const bool expired = pending && uptime_ms() - helloSentAt >= kHelloTimeoutMs;
+  if (expired) helloResolved = true;
+  portEXIT_CRITICAL(&lock);
+  if (expired) ESP_LOGW(LogTags::Ws, "No hello_ack; using v1");
+  return pending && !expired;
+}
+
+void resetProtocolState() {
+  portENTER_CRITICAL(&lock);
+  helloRequested = helloResolved = protocolV2 = false;
+  capTurnId = capKeepAlive = capContext = capCommands = capSpeechEnd = false;
+  keepAliveError = false;
+  pendingCommand.used = false;
+  currentTurnId[0] = 0;
+#if APP_DIAGNOSTICS_ENABLED
+  diagnostics.protocol = 1;
+  diagnostics.capabilities = 0;
+#endif
   portEXIT_CRITICAL(&lock);
 }
 
@@ -129,9 +230,75 @@ void control() {
       ++diagnostics.handshakes; diagnostics.lastWindow = creditWindow;
 #endif
       portEXIT_CRITICAL(&lock);
+      // v2 is announced on the same ready. hello must be sent, and its state must
+      // be visible to the worker, before kReady lets a turn send start.
+      bool advertisesV2 = false;
+      cJSON *protocols = cJSON_GetObjectItemCaseSensitive(root, "protocols");
+      if (cJSON_IsArray(protocols)) {
+        cJSON *entry = nullptr;
+        cJSON_ArrayForEach(entry, protocols) {
+          if (cJSON_IsNumber(entry) && entry->valuedouble == 2) advertisesV2 = true;
+        }
+      }
+      if (advertisesV2) {
+        portENTER_CRITICAL(&lock);
+        helloRequested = true;
+        helloResolved = false;
+        helloSentAt = uptime_ms();
+        portEXIT_CRITICAL(&lock);
+        sendHello();
+      }
       xEventGroupSetBits(events, kReady);
     }
     else fail("WS PROTOCOL VERSION");
+  } else if (!strcmp(type->valuestring, "hello_ack")) {
+    cJSON *protocol = cJSON_GetObjectItemCaseSensitive(root, "protocol");
+    const bool accepted = cJSON_IsNumber(protocol) && protocol->valuedouble == 2;
+    bool turnId = false, keepAlive = false, context = false, commands = false, speechEnd = false;
+    if (accepted) {
+      cJSON *enabled = cJSON_GetObjectItemCaseSensitive(root, "enabled");
+      if (cJSON_IsArray(enabled)) {
+        cJSON *entry = nullptr;
+        cJSON_ArrayForEach(entry, enabled) {
+          if (!cJSON_IsString(entry)) continue;
+          const char *name = entry->valuestring;
+          if (!strcmp(name, "turn_id")) turnId = true;
+          else if (!strcmp(name, "keep_alive_on_error")) keepAlive = true;
+          else if (!strcmp(name, "context")) context = true;
+          else if (!strcmp(name, "commands")) commands = true;
+          else if (!strcmp(name, "speech_end")) speechEnd = true;
+        }
+      }
+    }
+    portENTER_CRITICAL(&lock);
+    // Resolve under the same lock as the timeout. A late ACK must not enable v2.
+    const bool expected = helloRequested && !helloResolved &&
+                          uptime_ms() - helloSentAt < kHelloTimeoutMs;
+    if (expected) {
+      helloResolved = true;
+      protocolV2 = accepted;
+      capTurnId = protocolV2 && turnId;
+      capKeepAlive = protocolV2 && keepAlive;
+      capContext = protocolV2 && context;
+      capCommands = protocolV2 && commands;
+      capSpeechEnd = protocolV2 && speechEnd;
+#if APP_DIAGNOSTICS_ENABLED
+      if (protocolV2) {
+        ++diagnostics.helloAcks;
+        diagnostics.protocol = 2;
+        diagnostics.capabilities = static_cast<uint8_t>((turnId ? 1 : 0) | (keepAlive ? 2 : 0) |
+                                                       (context ? 4 : 0) | (commands ? 8 : 0) |
+                                                       (speechEnd ? 16 : 0));
+      }
+#endif
+    }
+    portEXIT_CRITICAL(&lock);
+    if (expected) {
+      if (accepted)
+        ESP_LOGI(LogTags::Ws, "Protocol v2 negotiated");
+      else
+        ESP_LOGW(LogTags::Ws, "Protocol v2 rejected; using v1");
+    }
   } else if (!strcmp(type->valuestring, "cancelled")) {
     if (cancelled()) xEventGroupSetBits(events, kCancelled);
   } else {
@@ -139,7 +306,9 @@ void control() {
     const bool active = conversation.status.workerActive && !cancelRequested;
     portEXIT_CRITICAL(&lock);
     if (active) {
-      if (!strcmp(type->valuestring, "recording")) xEventGroupSetBits(events, kRecordingReady);
+      if (staleTurnMessage(type->valuestring, root)) {
+        // Message belongs to an earlier turn; drop it without touching state.
+      } else if (!strcmp(type->valuestring, "recording")) xEventGroupSetBits(events, kRecordingReady);
       else if (!strcmp(type->valuestring, "thinking")) {
 #if APP_DIAGNOSTICS_ENABLED
         portENTER_CRITICAL(&lock); ++diagnostics.thinking; portEXIT_CRITICAL(&lock);
@@ -197,9 +366,68 @@ void control() {
 #endif
         portEXIT_CRITICAL(&lock);
         if (!ended) fail("WS EARLY DONE");
+      } else if (!strcmp(type->valuestring, "speech_end")) {
+        // Auto end: the gateway decided the user stopped talking. Stop capture and
+        // let the worker send finish, exactly like an early button release.
+        portENTER_CRITICAL(&lock);
+        const bool enabled = protocolV2 && capSpeechEnd;
+        const bool listening = conversation.status.stage == VoiceStage::Recording;
+        if (enabled && listening) {
+          inputFinished = true;
+          conversation.beginUpload(uptime_ms());
+        }
+        portEXIT_CRITICAL(&lock);
+      } else if (!strcmp(type->valuestring, "command")) {
+        cJSON *id = cJSON_GetObjectItemCaseSensitive(root, "id");
+        cJSON *name = cJSON_GetObjectItemCaseSensitive(root, "name");
+        cJSON *args = cJSON_GetObjectItemCaseSensitive(root, "args");
+        char idText[CommandIdBytes + 1] = {}, nameText[CommandNameBytes + 1] = {};
+        char argsText[CommandArgsBytes + 1] = {};
+        const bool idValid = cJSON_IsString(id) && strlen(id->valuestring) <= CommandIdBytes;
+        const bool nameValid = cJSON_IsString(name) && strlen(name->valuestring) <= CommandNameBytes;
+        bool invalid = !idValid || !nameValid;
+        if (idValid) snprintf(idText, sizeof idText, "%s", id->valuestring);
+        if (nameValid) snprintf(nameText, sizeof nameText, "%s", name->valuestring);
+        if (cJSON_IsObject(args)) {
+          char *printed = cJSON_PrintUnformatted(args);
+          if (printed) {
+            if (strlen(printed) <= CommandArgsBytes)
+              snprintf(argsText, sizeof argsText, "%s", printed);
+            else
+              invalid = true;
+            cJSON_free(printed);
+          } else {
+            invalid = true;
+          }
+        } else if (args) {
+          invalid = true;
+        }
+        portENTER_CRITICAL(&lock);
+        const bool enabled = protocolV2 && capCommands;
+        const bool busy = pendingCommand.used;
+        const bool accepted = enabled && !invalid && !busy;
+        if (accepted) {
+          pendingCommand.used = true;
+          pendingCommand.invalidArgs = false;
+          memcpy(pendingCommand.id, idText, sizeof idText);
+          memcpy(pendingCommand.name, nameText, sizeof nameText);
+          memcpy(pendingCommand.args, argsText, sizeof argsText);
+#if APP_DIAGNOSTICS_ENABLED
+          ++diagnostics.commands;
+#endif
+        }
+        portEXIT_CRITICAL(&lock);
+        if (enabled && !accepted) {
+          char turn[33] = {};
+          turnIdForMessage(turn, sizeof turn);
+          sendCommandResult(turn, idValid ? idText : "", false, nullptr,
+                            invalid ? "INVALID_ARGS" : "BUSY");
+        }
       } else if (!strcmp(type->valuestring, "error")) {
         cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
-        fail(cJSON_IsString(code) ? code->valuestring : "WS GATEWAY ERROR", "WS GATEWAY ERROR");
+        const char *message = cJSON_IsString(code) ? code->valuestring : "WS GATEWAY ERROR";
+        const bool allowKeepAlive = strcmp(message, "PROTOCOL") && strcmp(message, "UNAUTHORIZED");
+        fail(message, "WS GATEWAY ERROR", allowKeepAlive);
       }
     }
   }
@@ -208,6 +436,8 @@ void control() {
 void event(void *, esp_event_base_t, int32_t id, void *raw) {
   if (id == WEBSOCKET_EVENT_CONNECTED) {
     jsonUsed = 0; messageOpcode = 0;
+    // Every connection negotiates again: hello must be sent on the new one.
+    resetProtocolState();
 #if APP_DIAGNOSTICS_ENABLED
     portENTER_CRITICAL(&lock); ++diagnostics.connections; diagnostics.connected = true; portEXIT_CRITICAL(&lock);
 #endif
@@ -215,6 +445,7 @@ void event(void *, esp_event_base_t, int32_t id, void *raw) {
     return;
   }
   if (id == WEBSOCKET_EVENT_DISCONNECTED || id == WEBSOCKET_EVENT_CLOSED || id == WEBSOCKET_EVENT_ERROR) {
+    resetProtocolState();
 #if APP_DIAGNOSTICS_ENABLED
     portENTER_CRITICAL(&lock);
     if (diagnostics.connected || id == WEBSOCKET_EVENT_ERROR) ++diagnostics.disconnections;
@@ -263,6 +494,68 @@ bool sendText(const char *text) {
   }
   return true;
 }
+
+void sendHello() {
+  cJSON *root = cJSON_CreateObject();
+  if (!root) { fail("WS SEND FAILED"); return; }
+  cJSON_AddStringToObject(root, "type", "hello");
+  cJSON_AddNumberToObject(root, "protocol", 2);
+  char firmware[48] = {};
+  snprintf(firmware, sizeof firmware, "portable-%s", esp_app_get_description()->version);
+  cJSON_AddStringToObject(root, "firmware", firmware);
+  if (cJSON *capabilities = cJSON_AddArrayToObject(root, "capabilities")) {
+    static const char *const supported[] = {"turn_id", "keep_alive_on_error", "context",
+                                            "commands", "speech_end"};
+    for (const char *capability : supported)
+      cJSON_AddItemToArray(capabilities, cJSON_CreateString(capability));
+  }
+  if (cJSON *commands = cJSON_AddArrayToObject(root, "commands"))
+    cJSON_AddItemToArray(commands, cJSON_CreateString("echo"));
+  if (cJSON *audio = cJSON_AddObjectToObject(root, "audio")) {
+    if (cJSON *downlink = cJSON_AddArrayToObject(audio, "downlink"))
+      cJSON_AddItemToArray(downlink, cJSON_CreateString("pcm_s16le"));
+    if (cJSON *uplink = cJSON_AddArrayToObject(audio, "uplink"))
+      cJSON_AddItemToArray(uplink, cJSON_CreateString("pcm_s16le"));
+  }
+  char *json = cJSON_PrintUnformatted(root);
+  cJSON_Delete(root);
+  if (!json) { fail("WS SEND FAILED"); return; }
+  sendText(json);
+  cJSON_free(json);
+}
+
+void sendCommandResult(const char *turnId, const char *id, bool ok, const cJSON *data,
+                       const char *error) {
+  cJSON *root = cJSON_CreateObject();
+  if (!root) return;
+  cJSON_AddStringToObject(root, "type", "command_result");
+  if (turnId && *turnId) cJSON_AddStringToObject(root, "turn_id", turnId);
+  if (id && *id) cJSON_AddStringToObject(root, "id", id);
+  cJSON_AddBoolToObject(root, "ok", ok);
+  if (ok && data) {
+    if (cJSON *copy = cJSON_Duplicate(data, 1)) cJSON_AddItemToObject(root, "data", copy);
+  }
+  if (!ok) cJSON_AddStringToObject(root, "error", error ? error : "FAILED");
+  char *json = cJSON_PrintUnformatted(root);
+  cJSON_Delete(root);
+  if (!json) return;
+  sendText(json);
+  cJSON_free(json);
+#if APP_DIAGNOSTICS_ENABLED
+  portENTER_CRITICAL(&lock); ++diagnostics.commandResults; portEXIT_CRITICAL(&lock);
+#endif
+}
+
+// Waits for hello_ack without failing the turn. After 5 s the device keeps
+// working as a v1 device, which covers gateways that advertised v2 but never
+// answered.
+bool waitForHello() {
+  while (!turnAborted() && !cancelled()) {
+    if (!helloPending()) return true;
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  return false;
+}
 void acknowledgeTask(void *) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -275,8 +568,15 @@ void acknowledgeTask(void *) {
     acknowledgementSending = enabled;
     portEXIT_CRITICAL(&lock);
     if (enabled) {
-      char ack[64];
-      snprintf(ack, sizeof(ack), "{\"type\":\"ack\",\"bytes\":%lu}", static_cast<unsigned long>(count));
+      char turn[33] = {};
+      const bool withTurn = turnIdForMessage(turn, sizeof turn);
+      char ack[96];
+      if (withTurn)
+        snprintf(ack, sizeof(ack), "{\"type\":\"ack\",\"turn_id\":\"%s\",\"bytes\":%lu}", turn,
+                 static_cast<unsigned long>(count));
+      else
+        snprintf(ack, sizeof(ack), "{\"type\":\"ack\",\"bytes\":%lu}",
+                 static_cast<unsigned long>(count));
       sendText(ack);
       portENTER_CRITICAL(&lock); acknowledgementSending = false; portEXIT_CRITICAL(&lock);
     }
@@ -293,7 +593,7 @@ void stopAcknowledgements() {
 }
 bool waitFor(EventBits_t bits, uint32_t timeout) {
   const uint32_t started = uptime_ms();
-  while (!failed() && !cancelled()) {
+  while (!turnAborted() && !cancelled()) {
     if ((xEventGroupGetBits(events) & bits) == bits) return true;
     if (uptime_ms() - started >= timeout) { fail("WS CONNECT TIMEOUT"); return false; }
     vTaskDelay(pdMS_TO_TICKS(10));
@@ -302,23 +602,80 @@ bool waitFor(EventBits_t bits, uint32_t timeout) {
 }
 bool cancelTurn() {
   xEventGroupClearBits(events, kCancelled);
-  constexpr char request[] = "{\"type\":\"cancel\"}";
-  if (esp_websocket_client_send_text(client, request, sizeof(request) - 1,
-                                    pdMS_TO_TICKS(kCancelTimeoutMs)) != sizeof(request) - 1)
+  char turn[33] = {};
+  const bool withTurn = turnIdForMessage(turn, sizeof turn);
+  char request[96] = {};
+  if (withTurn)
+    snprintf(request, sizeof request, "{\"type\":\"cancel\",\"turn_id\":\"%s\"}", turn);
+  else
+    snprintf(request, sizeof request, "%s", "{\"type\":\"cancel\"}");
+  const size_t length = strlen(request);
+  if (esp_websocket_client_send_text(client, request, length, pdMS_TO_TICKS(kCancelTimeoutMs)) !=
+      static_cast<int>(length))
     return false;
   const auto bits = xEventGroupWaitBits(events, kCancelled, pdTRUE, pdFALSE,
                                         pdMS_TO_TICKS(kCancelTimeoutMs));
   return (bits & (kConnected | kReady | kCancelled)) == (kConnected | kReady | kCancelled);
 }
+
+// Builds the start message. Without v2 this is byte-for-byte the v1 message.
+bool sendStart() {
+  portENTER_CRITICAL(&lock);
+  const bool v2 = protocolV2;
+  const bool withTurn = protocolV2 && capTurnId;
+  const bool withContext = protocolV2 && capContext;
+  char turn[33] = {};
+  if (withTurn) snprintf(turn, sizeof turn, "%s", currentTurnId);
+  portEXIT_CRITICAL(&lock);
+  if (!v2)
+    return sendText("{\"type\":\"start\",\"sample_rate\":16000,\"channels\":1,\"captions\":true}");
+  cJSON *root = cJSON_CreateObject();
+  if (!root) { fail("WS SEND FAILED"); return false; }
+  cJSON_AddStringToObject(root, "type", "start");
+  if (withTurn) cJSON_AddStringToObject(root, "turn_id", turn);
+  cJSON_AddNumberToObject(root, "sample_rate", 16000);
+  cJSON_AddNumberToObject(root, "channels", 1);
+  cJSON_AddBoolToObject(root, "captions", true);
+  cJSON_AddStringToObject(root, "trigger", "button");
+  // Auto end (04) is not implemented yet; the gateway still accepts the field.
+  cJSON_AddStringToObject(root, "end_mode", "manual");
+  if (withContext) {
+    char context[1024] = {};
+    if (DeviceContext::build(context, sizeof context)) {
+      if (cJSON *parsed = cJSON_Parse(context)) cJSON_AddItemToObject(root, "context", parsed);
+    }
+  }
+  char *printed = cJSON_PrintUnformatted(root);
+  cJSON_Delete(root);
+  if (!printed) { fail("WS SEND FAILED"); return false; }
+  const bool sent = sendText(printed);
+  cJSON_free(printed);
+  return sent;
+}
+
+bool sendFinish() {
+  char turn[33] = {};
+  if (!turnIdForMessage(turn, sizeof turn)) return sendText("{\"type\":\"finish\"}");
+  char message[96] = {};
+  snprintf(message, sizeof message, "{\"type\":\"finish\",\"turn_id\":\"%s\"}", turn);
+  return sendText(message);
+}
 void turn() {
   if (cancelled()) return;
   if (!AudioOutput::beginAi()) { fail("SPEAKER MUTED"); return; }
   if (!waitFor(kConnected | kReady, 15000)) return;
+  if (!waitForHello()) return;
+  // The id is created here, after the connection is ready, because the connect
+  // callback clears any id left over from before the link existed.
+  portENTER_CRITICAL(&lock);
+  ++turnCounter;
+  snprintf(currentTurnId, sizeof currentTurnId, "t%lu", static_cast<unsigned long>(turnCounter));
+  portEXIT_CRITICAL(&lock);
   xEventGroupClearBits(events, kRecordingReady);
-  if (!sendText("{\"type\":\"start\",\"sample_rate\":16000,\"channels\":1,\"captions\":true}")) return;
+  if (!sendStart()) return;
   if (!waitFor(kRecordingReady, 20000)) return;
   size_t sent = 0;
-  while (!failed() && !cancelled()) {
+  while (!turnAborted() && !cancelled()) {
     portENTER_CRITICAL(&lock);
     const size_t recorded = conversation.recording.frames(); const bool finished = inputFinished;
     portEXIT_CRITICAL(&lock);
@@ -332,12 +689,12 @@ void turn() {
     } else if (finished) break;
     else vTaskDelay(pdMS_TO_TICKS(10));
   }
-  if (failed() || cancelled() || !sendText("{\"type\":\"finish\"}")) return;
+  if (turnAborted() || cancelled() || !sendFinish()) return;
   const uint32_t started = uptime_ms();
   bool playing = false, drained = false;
   uint32_t acknowledged = 0;
   alignas(int16_t) uint8_t block[2048];
-  while (!failed()) {
+  while (!turnAborted()) {
     if (cancelled()) return;
     portENTER_CRITICAL(&lock);
     const size_t available = receivedBytes - consumedBytes;
@@ -386,6 +743,33 @@ void turn() {
     if (uptime_ms() - started >= VoiceFormat::TURN_TIMEOUT_MS) { fail("WS REPLY TIMEOUT"); return; }
   }
 }
+// Runs on the main task: v2 commands must not block audio or the WebSocket callback.
+void processCommand() {
+  PendingCommand command;
+  bool pending = false;
+  portENTER_CRITICAL(&lock);
+  if (pendingCommand.used) {
+    command = pendingCommand;
+    pendingCommand.used = false;
+    pending = true;
+  }
+  portEXIT_CRITICAL(&lock);
+  if (!pending) return;
+  char turn[33] = {};
+  turnIdForMessage(turn, sizeof turn);
+  if (command.invalidArgs) {
+    sendCommandResult(turn, command.id, false, nullptr, "INVALID_ARGS");
+    return;
+  }
+  cJSON *args = command.args[0] ? cJSON_Parse(command.args) : nullptr;
+  cJSON *data = cJSON_CreateObject();
+  const char *error = nullptr;
+  const bool ok = DeviceCommands::dispatch(command.name, args, data, &error);
+  sendCommandResult(turn, command.id, ok, ok ? data : nullptr, error);
+  cJSON_Delete(args);
+  cJSON_Delete(data);
+}
+
 #if APP_DIAGNOSTICS_ENABLED
 void reportDiagnostics() {
   static Diagnostics previous;
@@ -403,6 +787,16 @@ void reportDiagnostics() {
   if (snapshot.handshakes != previous.handshakes)
     ESP_LOGI(LogTags::Ws, "Handshake ready: protocol=1, window_bytes=%lu",
              static_cast<unsigned long>(snapshot.lastWindow));
+  if (snapshot.helloAcks != previous.helloAcks)
+    ESP_LOGI(LogTags::Ws, "Protocol v2 negotiated: capabilities=0x%02x",
+             static_cast<unsigned>(snapshot.capabilities));
+  if (snapshot.commands != previous.commands)
+    ESP_LOGD(LogTags::Ws, "Command received");
+  if (snapshot.commandResults != previous.commandResults)
+    ESP_LOGD(LogTags::Ws, "Command result sent");
+  if (snapshot.turnFiltered != previous.turnFiltered)
+    ESP_LOGW(LogTags::Ws, "Stale turn message dropped: count=%lu",
+             static_cast<unsigned long>(snapshot.turnFiltered));
   if (snapshot.thinking != previous.thinking)
     ESP_LOGD(LogTags::Ws, "Gateway processing input");
   if (snapshot.transcripts != previous.transcripts)
@@ -452,8 +846,11 @@ void task(void *) {
     portENTER_CRITICAL(&lock);
     const bool stopping = cancelRequested;
     const bool broken = fault;
+    const bool keptAlive = keepAliveError;
+    keepAliveError = false;
     if (!stopping) {
-      failureNeedsReconnect = broken;
+      // A kept-alive turn error leaves the socket usable for the next turn.
+      failureNeedsReconnect = broken && !keptAlive;
       conversation.status.workerActive = false;
     }
     portEXIT_CRITICAL(&lock);
@@ -485,6 +882,7 @@ bool VoiceWs::begin(const char *url, const char *token, const char *session, boo
   if (!configFits(url, token) || strpbrk(token, "\r\n")) {
     state(VoiceStage::Error, "WS CONFIG INVALID"); return false;
   }
+  DeviceCommands::begin();
   snprintf(uri, sizeof(uri), "%s", url);
   snprintf(headers, sizeof(headers), "X-Device-Token: %s\r\nX-Session-Id: %s\r\n", token, session);
   conversation.recording.attach(static_cast<int16_t *>(heap_caps_malloc(kRecordFrames * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
@@ -545,6 +943,8 @@ void VoiceWs::start(bool wifiConnected) {
   inputFinished = fault = audioStarted = audioEnded = serverDone = false; sampleRate = 0;
   acknowledgementBytes = 0; acknowledgementsEnabled = true;
   cancelRequested = false;
+  currentTurnId[0] = 0;
+  pendingCommand.used = false;
   conversation.start(uptime_ms(), true);
 #if APP_DIAGNOSTICS_ENABLED
   diagnostics.turnStartedAt = conversation.status.stageStartedMs;
@@ -602,6 +1002,8 @@ void VoiceWs::end() {
 }
 void VoiceWs::update(uint32_t now) {
   if (!worker) return;
+  processCommand();
+  helloPending();
 #if APP_DIAGNOSTICS_ENABLED
   reportDiagnostics();
 #endif

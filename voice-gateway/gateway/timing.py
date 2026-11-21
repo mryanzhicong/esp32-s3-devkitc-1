@@ -16,8 +16,10 @@ MARKS = (
 
 
 class Timeline:
-    def __init__(self, transport: str, routes: dict[str, str], *, voice: bool = False):
+    def __init__(self, transport: str, routes: dict[str, str], *, voice: bool = False,
+                 protocol: int = 1, trigger: str | None = None):
         self.transport, self.routes, self.voice = transport, routes, voice
+        self.protocol, self.trigger = protocol, trigger
         self.started = monotonic()
         self.points: dict[str, int] = {}
         self.status = "ok"
@@ -32,7 +34,8 @@ class Timeline:
         wait = first - input_end if first is not None and input_end is not None else "-"
         routes = " ".join(f"{name}={self.routes[name]}" for name in ("stt", "llm", "tts"))
         points = " ".join(f"{name}={self.points.get(name, '-')}" for name in MARKS)
-        return (f"transport={self.transport} status={status} {routes} "
+        return (f"transport={self.transport} protocol={self.protocol} "
+                f"trigger={self.trigger or '-'} status={status} {routes} "
                 f"{points} first_audio_after_input={wait}")
 
 

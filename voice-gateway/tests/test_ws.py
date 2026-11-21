@@ -41,7 +41,8 @@ def test_ws_contract_voice_and_text(mode):
         assert "/v1/turn" not in {route.path for route in app.routes}
         assert client.get("/health").json() == {"status": "ready", "transport": "websocket", "protocol": 1}
         with client.websocket_connect("/ws/v1/turn", headers=headers()) as socket:
-            assert socket.receive_json() == {"type": "ready", "protocol": 1, "audio_window_bytes": 65536}
+            assert socket.receive_json() == {"type": "ready", "protocol": 1, "protocols": [1, 2],
+                                             "audio_window_bytes": 65536}
             socket.send_json({"type": "text", "text": "你好"})
             count, events = consume(socket)
             assert count == 200 and events == ["thinking", "transcript", "audio_start", "audio_end", "done"]
@@ -241,3 +242,6 @@ def test_ws_rejects_second_connection_on_busy_session():
                 assert second.receive_json()["code"] == "BUSY"
                 with pytest.raises(WebSocketDisconnect):
                     second.receive_json()
+            first.send_json({"type": "cancel"})
+            while first.receive_json()["type"] != "cancelled":
+                pass

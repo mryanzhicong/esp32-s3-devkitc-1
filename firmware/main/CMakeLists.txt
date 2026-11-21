@@ -27,6 +27,7 @@ idf_component_register(
          "network/control.cpp" "network/clock.cpp" "network/ota.cpp"
          "audio/microphone.cpp" "audio/speaker.cpp"
          "voice/assistant.cpp" "voice/captions.cpp" "voice/http_transport.cpp" "voice/ws_transport.cpp"
+         "voice/commands.cpp" "voice/device_context.cpp"
          "diagnostics/resources.cpp" "diagnostics/device_logs.cpp"
          "diagnostics/logging.cpp"
     INCLUDE_DIRS "."

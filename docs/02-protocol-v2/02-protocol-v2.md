@@ -1,12 +1,12 @@
 # 计划 02：设备协议 v2
 
-状态：方案，待确认后实施。日期：2026-11-20。依赖：无。被依赖：[03 工具调用](03-tools.md)、[04 自动结束与唤醒词](04-auto-stop-and-wake-word.md)、[05 Opus](05-opus.md)。
+状态：方案，待确认后实施。日期：2026-11-20。依赖：无。被依赖：[03 工具调用](../roadmap/03-tools.md)、[04 自动结束与唤醒词](../roadmap/04-auto-stop-and-wake-word.md)、[05 Opus](../roadmap/05-opus.md)。
 
 ## 1. 目标
 
 v2 只预留后续功能需要的通道，本身不实现任何新功能。工具调用、自动结束录音、唤醒词、Opus 这几项都要在网关和设备之间增加消息，统一在这里设计一次，避免每做一项就改一次协议、两端来回跟着改。
 
-**范围**：只改 WS 协议（`/ws/v1/turn`）。HTTP 一个请求对应一轮，中途无法下发消息，HTTP 需要的扩展（上下文、指令回传）在 [03](03-tools.md) 里用请求头和响应头单独解决。
+**范围**：只改 WS 协议（`/ws/v1/turn`）。HTTP 一个请求对应一轮，中途无法下发消息，HTTP 需要的扩展（上下文、指令回传）在 [03](../roadmap/03-tools.md) 里用请求头和响应头单独解决。
 
 ## 2. 兼容约束（来自现有代码）
 
@@ -45,7 +45,7 @@ v2 只预留后续功能需要的通道，本身不实现任何新功能。工�
  "audio": {"downlink": "pcm_s16le", "uplink": "pcm_s16le"}}
 ```
 
-选用 Opus 时，`hello_ack.audio` 还会带上 `window_ms`（按毫秒计的信用窗口），见 [05 §4](05-opus.md)。
+选用 Opus 时，`hello_ack.audio` 还会带上 `window_ms`（按毫秒计的信用窗口），见 [05 §4](../roadmap/05-opus.md)。
 
 规则：
 
@@ -56,7 +56,7 @@ v2 只预留后续功能需要的通道，本身不实现任何新功能。工�
 
 ### 3.2 轮次编号（`turn_id`）
 
-- 设备在 `start` / `text` 中带上 `turn_id`：字符串，1–32 个字符，取值范围 `[A-Za-z0-9_-]`，由设备自增生成。
+- 启用 `turn_id` 能力时，设备在 `start` / `text` 中带上编号。编号由设备自增生成，使用 1–32 个 `[A-Za-z0-9_-]` 字符。`commands` 和 `speech_end` 可独立协商。
 - 网关在本轮的所有下行控制消息里原样带回 `turn_id`，包括 `recording`、`thinking`、`transcript`、`reply_text`、`audio_start`、`audio_end`、`done`、`error`、`speech_end`、`command`。
 - 设备带 `turn_id` 发送的 `ack`、`finish`、`cancel`、`command_result`，网关会核对编号；编号不是当前轮次的消息直接丢弃，不报错。打断之后迟到的 ACK 就是这样被丢掉的。
 - 二进制音频帧不带编号。网关在发出 `cancelled` 之后，不会再发送上一轮的音频；设备收到 `cancelled` 之前到达的音频直接丢弃。这和现在的行为一致。
@@ -64,7 +64,7 @@ v2 只预留后续功能需要的通道，本身不实现任何新功能。工�
 ### 3.3 单轮失败不断开（`keep_alive_on_error`）
 
 - 现在：任何一轮失败，网关都会发 `error` 并以 1011 关闭连接（`ws.py` `run_turn`）。
-- 启用后：轮次级错误（`TOO_SHORT`、`NO_SPEECH`、`UPSTREAM_*`、`PROVIDER_*`、`TIMEOUT` 等）只发 `{"type":"error","turn_id":…,"code":…,"message":…}`，连接保持，设备可以直接开始下一轮。
+- 启用后：轮次级错误（`TOO_SHORT`、`NO_SPEECH`、`UPSTREAM_*`、`PROVIDER_*`、`TIMEOUT` 等）发送 `error`（仅启用 `turn_id` 时带编号），连接保持。网关丢弃旧轮次仍在传输的音频、`finish` 和 `ack`，设备可在同一连接开始下一轮。
 - 以下错误仍然断开连接：`PROTOCOL`、`UNAUTHORIZED`、帧格式错误、空闲超时。
 - 固件收到 `error` 后，回到空闲状态并显示错误，不再走重连流程。
 
@@ -80,7 +80,7 @@ v2 只预留后续功能需要的通道，本身不实现任何新功能。工�
 
 - 所有字段都是可选的。网关会校验类型和取值范围，非法字段丢弃并记一条 debug 日志，不会让本轮失败。
 - 大小限制：`context` 序列化后不超过 1 KiB。
-- 网关的用法见 [03](03-tools.md)：整理成一段简短文字拼进系统提示词。上下文不写入会话历史，日志里也不记录具体数值。
+- 网关的用法见 [03](../roadmap/03-tools.md)：整理成一段简短文字拼进系统提示词。上下文不写入会话历史，日志里也不记录具体数值。
 - `time_source` 取值为 `ntp`、`rtc`、`none`，LLM 据此判断时间是否可信。
 
 ### 3.5 设备指令（`commands`）
@@ -95,9 +95,9 @@ v2 只预留后续功能需要的通道，本身不实现任何新功能。工�
 ```
 
 - 网关只会下发设备在 `hello.commands` 中声明过的指令。
-- 设备收到后必须在 3 秒内回复，超时按失败处理；网关把结果交给 LLM，由 LLM 组织回复，见 [03](03-tools.md)。
+- 设备收到后必须在 3 秒内回复，超时按失败处理；网关把结果交给 LLM，由 LLM 组织回复，见 [03](../roadmap/03-tools.md)。
 - 指令的执行本身不阻塞音频播放：设备在主任务里处理指令，音频照常收发。
-- 这次只定义指令的格式和通用错误码：`UNSUPPORTED`、`INVALID_ARGS`、`BUSY`、`FAILED`。具体有哪些指令、参数是什么，在 [03](03-tools.md) 中定义。v2 的实现只包含一个测试用指令 `echo`。
+- 这次只定义指令的格式和通用错误码：`UNSUPPORTED`、`INVALID_ARGS`、`BUSY`、`FAILED`。具体有哪些指令、参数是什么，在 [03](../roadmap/03-tools.md) 中定义。v2 的实现只包含一个测试用指令 `echo`。
 
 ### 3.6 网关判定说完（`speech_end`）
 
@@ -110,7 +110,7 @@ v2 只预留后续功能需要的通道，本身不实现任何新功能。工�
 ```
 
 - `end_mode`：`manual`（默认，设备发送 `finish`，和现在一样）或 `auto`（由网关判定用户何时说完）。
-- `auto` 模式下，网关根据流式 STT 的断句结果判断用户说完了，然后发 `speech_end`；设备收到后停止采集并发送 `finish`。具体怎么判断见 [04](04-auto-stop-and-wake-word.md)。
+- `auto` 模式下，网关根据流式 STT 的断句结果判断用户说完了，然后发 `speech_end`；设备收到后停止采集并发送 `finish`。具体怎么判断见 [04](../roadmap/04-auto-stop-and-wake-word.md)。
 - 设备在 `auto` 模式下仍然可以主动发 `finish`，比如用户按了键，也受 `max_seconds` 约束。
 - `trigger`：`button` 或 `wake`，只用于日志和计时，不影响处理逻辑。
 - `speech_end.reason` 的取值：`vad`（检测到说完）、`no_speech`（一直没有检测到语音，网关随后按 `NO_SPEECH` 结束本轮）、`max_duration`（达到最长时长）。
@@ -119,7 +119,7 @@ v2 只预留后续功能需要的通道，本身不实现任何新功能。工�
 
 - `hello.audio` 中声明设备支持的编码，`hello_ack.audio` 返回本连接实际选用的编码。
 - 选用 `opus` 后：`audio_start.format = "opus"`，并增加 `frame_ms` 字段；每个二进制帧是一个 Opus 包；ACK 改为 `{"type":"ack","ms":N}`，表示已播放的累计毫秒数；`audio_end` 改为 `{"type":"audio_end","ms":N,"packets":M}`。
-- 本计划只把这部分写进协议文档，代码中只接受 `pcm_s16le`。实现放在 [05](05-opus.md)。
+- 本计划只把这部分写进协议文档，代码中只接受 `pcm_s16le`。实现放在 [05](../roadmap/05-opus.md)。
 
 ## 4. 网关改动
 

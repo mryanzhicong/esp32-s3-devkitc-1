@@ -27,8 +27,8 @@ def test_timeline_first_mark_order_and_input_offset(monkeypatch):
     timeline.mark("device_first_audio")
     timeline.mark("end")
     row = dict(field.split("=", 1) for field in timeline.summary("ok").split())
-    assert tuple(row) == ("transport", "status", "stt", "llm", "tts", *timing.MARKS,
-                          "first_audio_after_input")
+    assert tuple(row) == ("transport", "protocol", "trigger", "status", "stt", "llm", "tts",
+                          *timing.MARKS, "first_audio_after_input")
     assert row["record_end"] == "250"
     assert row["device_first_audio"] == "1000"
     assert row["first_audio_after_input"] == "750"

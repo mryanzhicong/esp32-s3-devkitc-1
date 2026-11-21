@@ -10,7 +10,7 @@
 
 会话历史保存在内存中，服务重启后清空。两种接口共用并发名额、频率限制和会话：同一个 `X-Session-Id` 无论走 HTTP 还是 WS，都延续同一段历史。
 
-两种接口使用 [pipeline.py](gateway/pipeline.py) 中同一套流式管线逻辑：LLM 增量输出按句切分后送入 TTS，PCM 经有界缓存输出。HTTP 模式把 PCM 收集完后封装为 WAV 返回，WS 模式边生成边下发。设备侧协议为 v1。
+两种接口使用 [pipeline.py](gateway/pipeline.py) 中同一套流式管线逻辑：LLM 增量输出按句切分后送入 TTS，PCM 经有界缓存输出。HTTP 模式把 PCM 收集完后封装为 WAV 返回，WS 模式边生成边下发。设备侧协议为 v1；WS 还支持可选的 v2 协商（见下文「WS v2」）。
 
 ## 运行架构
 
@@ -33,7 +33,8 @@ gateway/
 │   ├── pipeline.py                     # 唯一的语音管线：STT → LLM → 分句 → TTS
 │   ├── transports/
 │   │   ├── http.py                     # HTTP v1 接口
-│   │   └── ws.py                       # WS v1 状态机与播放确认窗口
+│   │   ├── protocol.py                 # WS v2 消息校验
+│   │   └── ws.py                       # WS v1/v2 状态机与播放确认窗口
 │   └── providers/
 │       ├── __init__.py                 # 适配器注册表
 │       ├── base.py                     # 接口、公共字段与上游辅助
@@ -47,6 +48,7 @@ gateway/
 │   ├── test_pipeline.py                # 音频解析、分句、管线
 │   ├── test_http.py                    # HTTP 接口与运行时
 │   ├── test_ws.py                      # WS 接口与流控
+│   ├── test_protocol_v2.py             # WS v2 协商、turn_id、上下文、指令与 speech_end
 │   ├── test_modes.py                   # http / ws / both 模式
 │   ├── test_upstream_ws.py             # 上游 WebSocket 握手、断开、超时
 │   ├── test_providers.py               # 上游协议格式
@@ -146,7 +148,50 @@ Base64 响应头使用 UTF-8 文本编码。用 GET 访问两个 POST 接口会�
 
 输出使用有界窗口，客户端以 `{"type":"ack","bytes":累计字节数}` 确认已消费的音频。服务发送 `audio_end` 后等待全部确认，再发送包含回复文本的 `done`。
 
-发生错误时服务发送 `error` 并关闭连接。客户端可发送 `cancel` 打断当前轮次。网关停止本轮上游任务并清理状态后，在同一连接上回复 `cancelled`。客户端收到确认后可以开始下一轮。
+发生错误时服务发送 `error` 并关闭连接（v2 启用 `keep_alive_on_error` 时轮次级错误不断开，见下文「WS v2」）。客户端可发送 `cancel` 打断当前轮次。网关停止本轮上游任务并清理状态后，在同一连接上回复 `cancelled`。客户端收到确认后可以开始下一轮。
+
+### WS v2
+
+网关在 `ready` 中增加 `protocols: [1, 2]`，`protocol` 仍为 `1`，`audio_window_bytes` 不变，所以旧固件不受影响。新固件看到 `protocols` 含 2 时，在**第一轮 `start`/`text` 之前**发送一次：
+
+```json
+{"type":"hello","protocol":2,"firmware":"portable-1.4.0",
+ "capabilities":["turn_id","keep_alive_on_error","context","commands","speech_end"],
+ "commands":["echo"],
+ "audio":{"downlink":["pcm_s16le"],"uplink":["pcm_s16le"]}}
+```
+
+网关回复：
+
+```json
+{"type":"hello_ack","protocol":2,
+ "enabled":["turn_id","keep_alive_on_error","context","commands","speech_end"],
+ "audio":{"downlink":"pcm_s16le","uplink":"pcm_s16le"}}
+```
+
+- `enabled` 是网关支持能力与设备 `capabilities` 的交集，按设备声明顺序，重复项只保留一次；只有 `enabled` 中的能力生效。`audio` 是本次连接选用的编码，v2 只支持 `pcm_s16le`（`hello.audio.downlink` 和 `uplink` 都要包含它）。
+- `hello` 只能发一次，且必须在第一轮之前；重复发送或在轮次开始后发送按 `PROTOCOL` 断开。设备 5 秒内收不到 `hello_ack` 时按 v1 工作。
+- `firmware` 只写进网关日志，不参与判断。设备不发 `hello` 时网关按 v1 工作，消息格式和行为与原来一致。
+
+**轮次字段**
+
+- `turn_id`：能力启用时，`start` / `text` 必带，1–32 个 `[A-Za-z0-9_-]` 字符（未启用时网关不要求编号，也不回带和过滤）。网关在本轮所有下行控制消息中原样带回：`recording`、`thinking`、`transcript`、`reply_text`、`audio_start`、`audio_end`、`done`、`error`、`speech_end`、`command`；`cancelled` 不带编号。设备带 `turn_id` 发送的 `ack`、`finish`、`cancel`、`command_result` 会核对当前轮次，编号不符的消息静默丢弃、不报错；消息不带编号时按当前轮次处理。
+- `context`：`start` / `text` 可选，字段为 `time`、`timezone`、`time_source`（`ntp`/`rtc`/`none`）、`indoor.temperature_c`、`indoor.humidity_pct`、`volume`、`light.on`。网关逐字段校验类型和范围，非法字段丢弃并记一条 debug 日志（只记字段名），本轮照常进行；序列化后超过 1 KiB 报 `PROTOCOL`。合法上下文整理成一段文字拼进本轮系统提示词，不写入会话历史，日志里不记录具体数值。
+- `trigger`：`button` 或 `wake`，只在 `start` 中，仅用于日志与计时；`end_mode`：`manual`（默认）或 `auto`，同样只在 `start` 中。
+
+**错误处理**
+
+- `keep_alive_on_error` 启用后，轮次级错误（`TOO_SHORT`、`NO_SPEECH`、`UPSTREAM_*`、`PROVIDER_*`、`TIMEOUT` 等）发送 `error`，连接保持。仅启用 `turn_id` 时回带编号；网关丢弃该轮仍在传输的音频、`finish` 和 `ack`，设备可在同一连接开始下一轮。
+- `PROTOCOL`、`UNAUTHORIZED`、帧格式错误和空闲超时仍然断开连接；未协商 v2 时行为与 v1 完全一致。
+- 网关计时日志在原有字段之外增加 `protocol` 和 `trigger`。
+
+**设备指令**
+
+网关只下发设备在 `hello.commands` 中声明过的指令，格式为 `{"type":"command","turn_id":…,"id":…,"name":…,"args":{…}}`。设备须在 3 秒内回复 `{"type":"command_result","turn_id":…,"id":…,"ok":true,"data":{…}}` 或 `{"type":"command_result","turn_id":…,"id":…,"ok":false,"error":"UNSUPPORTED"}`；超时按失败处理，结果交给 LLM。通用错误码为 `UNSUPPORTED`、`INVALID_ARGS`、`BUSY`、`FAILED`；本计划的实现只定义通道，测试用指令是 `echo`。
+
+**网关判定说完**
+
+仅当 `hello_ack.enabled` 含 `speech_end` 且 `start.end_mode` 为 `auto` 时，网关判定用户说完后下发 `{"type":"speech_end","turn_id":…,"reason":"vad"|"no_speech"|"max_duration"}`；设备收到后停止采集并发送 `finish`，后续流程不变。`manual` 模式下不下发，行为与 v1 相同。
 
 ## Linux 部署
 

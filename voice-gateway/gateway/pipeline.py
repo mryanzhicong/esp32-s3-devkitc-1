@@ -67,6 +67,33 @@ async def until_none(queue: asyncio.Queue) -> AsyncIterator:
         yield item
 
 
+def context_prompt(context: dict) -> str:
+    """One short line for the system prompt; values never reach the logs."""
+    if not context:
+        return ""
+    parts = []
+    source = context.get("time_source")
+    if context.get("time") and source != "none":
+        timezone = context.get("timezone")
+        note = {"ntp": "来源 NTP", "rtc": "来源 RTC，可能不准"}.get(source, "")
+        inside = "；".join(piece for piece in (f"时区 {timezone}" if timezone else "", note) if piece)
+        parts.append(f"当前时间 {context['time']}" + (f"（{inside}）" if inside else ""))
+    indoor = context.get("indoor") or {}
+    readings = []
+    if "temperature_c" in indoor:
+        readings.append(f"{indoor['temperature_c']:g}°C")
+    if "humidity_pct" in indoor:
+        readings.append(f"湿度 {indoor['humidity_pct']:g}%")
+    if readings:
+        parts.append("室内 " + "，".join(readings))
+    if "volume" in context:
+        parts.append(f"音量 {context['volume']}")
+    light = context.get("light") or {}
+    if "on" in light:
+        parts.append("灯光" + ("开" if light["on"] else "关闭"))
+    return "【设备状态】" + "；".join(parts) + "。" if parts else ""
+
+
 class Pipeline:
     def __init__(self, stages: dict[str, Stage], assistant: dict, client: httpx.AsyncClient):
         self.assistant = assistant
@@ -77,26 +104,38 @@ class Pipeline:
     def sample_rate(self) -> int:
         return self.tts.sample_rate
 
-    async def recognize(self, rate: int, audio: AsyncIterator[bytes], ready: Ready) -> str:
+    async def recognize(self, rate: int, audio: AsyncIterator[bytes], ready: Ready,
+                        on_speech_end=None) -> str:
         if self.stt.RATES is not None and rate not in self.stt.RATES:
             raise GatewayError("AUDIO_FORMAT", f"STT does not accept {rate} Hz audio", 422)
         with single_error():
-            text = await self.stt.transcribe(rate, audio, ready)
+            if on_speech_end is None:
+                text = await self.stt.transcribe(rate, audio, ready)
+            else:
+                text = await self.stt.transcribe(rate, audio, ready, on_speech_end=on_speech_end)
         timing.mark("stt_done")
         return text
 
-    async def respond(self, history: list, text: str, output: Output, on_text=None) -> str:
+    async def respond(self, history: list, text: str, output: Output, on_text=None, *,
+                      context: dict | None = None, commands=None) -> str:
         messages = list(history) + [{"role": "user", "content": text}]
-        if self.assistant["system_prompt"]:
-            messages.insert(0, {"role": "system", "content": self.assistant["system_prompt"]})
+        system_prompt = self.assistant["system_prompt"]
+        if context:
+            line = context_prompt(context)
+            if line:
+                system_prompt = f"{system_prompt}\n\n{line}" if system_prompt else line
+        if system_prompt:
+            messages.insert(0, {"role": "system", "content": system_prompt})
         chunks: asyncio.Queue = asyncio.Queue(maxsize=8)
         with single_error():
             async with asyncio.TaskGroup() as group:
-                reply = group.create_task(self.write(messages, chunks, on_text))
+                reply = group.create_task(self.write(messages, chunks, on_text, commands=commands))
                 group.create_task(self.speak(chunks, output))
         return reply.result()
 
-    async def write(self, messages: list, chunks: asyncio.Queue, on_text=None) -> str:
+    async def write(self, messages: list, chunks: asyncio.Queue, on_text=None, *, commands=None) -> str:
+        """Stream one LLM reply. ``commands`` is the v2 device command channel
+        reserved for tool calls (plan 03); this plan only carries it through."""
         limit = self.assistant["max_reply_chars"]
         segmenter = Segmenter(self.assistant["text_chunk_chars"])
         sent: list[str] = []

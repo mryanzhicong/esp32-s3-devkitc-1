@@ -1,6 +1,6 @@
 # 计划 04：说完自动结束与唤醒词
 
-状态：方案，待确认后实施。日期：2026-11-20。依赖：[01 OTA](../01-ota/01-ota.md)（`model` 分区）、[02 协议 v2](02-protocol-v2.md)（`end_mode`、`speech_end`、`turn_id`、单轮失败不断开）。
+状态：方案，待确认后实施。日期：2026-11-20。依赖：[01 OTA](../01-ota/01-ota.md)（`model` 分区）、[02 协议 v2](../02-protocol-v2/02-protocol-v2.md)（`end_mode`、`speech_end`、`turn_id`、单轮失败不断开）。
 
 分两个阶段：
 
@@ -33,7 +33,7 @@
 
 ### 2.2 网关判定逻辑
 
-在 v2 的 `start` 中使用 `end_mode: "auto"`（[02 §3.6](02-protocol-v2.md)）：
+在 v2 的 `start` 中使用 `end_mode: "auto"`（[02 §3.6](../02-protocol-v2/02-protocol-v2.md)）：
 
 1. 流式 STT 适配器在每次出现"句子结束"事件时，调用 `on_speech_end(segment_id)`；出现新的中间结果时，调用 `on_speech_activity()`。
    - 千问：`sentence_end == true` 触发前者，非空的中间结果触发后者。

@@ -23,6 +23,9 @@ from ..errors import GatewayError
 
 Output = Callable[[bytes], Awaitable[None]]
 Ready = Callable[[], Awaitable[None]]
+# Speech-end events: the adapter calls it with a v2 reason ("vad", "no_speech",
+# "max_duration") when it can tell the user stopped talking (plan 04).
+SpeechEnd = Callable[[str], Awaitable[None]]
 
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 MAX_RESPONSE = 16 * 1024 * 1024
@@ -79,7 +82,8 @@ class STT(Provider):
     STREAMING: ClassVar[bool]
     RATES: ClassVar[frozenset[int] | None] = None
 
-    async def transcribe(self, rate: int, audio: AsyncIterator[bytes], ready: Ready) -> str:
+    async def transcribe(self, rate: int, audio: AsyncIterator[bytes], ready: Ready,
+                         on_speech_end: SpeechEnd | None = None) -> str:
         raise NotImplementedError
 
 
