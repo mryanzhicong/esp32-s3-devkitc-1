@@ -7,7 +7,7 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # Firmware version: shown on the screen, in the management page and in the manifest.
 # It must be 1-31 characters of letters, digits, dot, underscore or dash.
 # Without the set() below the version falls back to git describe, then to build time.
-set(PROJECT_VER "1.0.4")
+set(PROJECT_VER "1.0.5")
 if(NOT DEFINED PROJECT_VER)
     execute_process(
         COMMAND git describe --tags --always --dirty

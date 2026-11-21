@@ -438,6 +438,7 @@ input[type=range]:disabled{opacity:.45;cursor:not-allowed}
 .metric-flash{padding-bottom:0}
 .metric .bar{flex:none;width:100%;height:8px}
 .flash-parts{list-style:none;margin:0;padding:4px 0 0}
+.ota-boot-label,.ota-boot-status{white-space:nowrap}
 .ota-version{border:0;background:transparent;color:var(--primary);font:inherit;padding:8px 0;cursor:pointer}
 .ota-version:hover{text-decoration:underline}
 .ota-version:disabled{color:var(--muted);cursor:default}
@@ -887,7 +888,10 @@ details[open] summary .icon{transform:rotate(90deg)}
         <h2>固件更新</h2>
         <div class="row"><span class="label">当前版本</span><button class="ota-version" id="otaVersion" type="button" aria-haspopup="dialog" disabled>—</button></div>
         <div class="row"><span class="label">运行分区</span><span class="muted" id="otaPartition">—</span></div>
-        <div class="row"><span class="dot muted" id="otaPendingDot"></span><span class="label">启动确认</span><span class="muted" id="otaPendingText">—</span></div>
+        <div class="row">
+          <span class="label ota-boot-label">启动确认</span>
+          <span class="muted ota-boot-status" id="otaPendingText">—</span>
+        </div>
         <div class="row"><span class="label">上次检查</span><span class="muted" id="otaLastCheck">从未</span></div>
         <div class="row"><span class="label">检查结果</span><span class="muted" id="otaResult">—</span></div>
         <p class="hint" id="otaCandidateRow" hidden>发现新版本 <strong id="otaCandidate"></strong></p>
@@ -1522,9 +1526,8 @@ details[open] summary .icon{transform:rotate(90deg)}
     version.textContent = otaText(data.version, '—');
     version.disabled = !data.version;
     el('otaPartition').textContent = otaText(data.partition, '—');
-    var pending = data.otaPending === true;
-    el('otaPendingDot').className = 'dot ' + (pending ? 'warn' : 'ok');
-    el('otaPendingText').textContent = pending ? '待确认（连接 OTA 服务器后确认）' : '已确认';
+    el('otaPendingText').textContent = data.otaPending === true ? '待连接 OTA 确认' :
+      data.otaPending === false ? '已确认' : '—';
     el('otaLastCheck').textContent = ota.lastCheck || '从未';
     el('otaResult').textContent = ota.result || '—';
 

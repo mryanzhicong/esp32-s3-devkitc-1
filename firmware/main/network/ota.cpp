@@ -49,7 +49,7 @@ constexpr uint32_t ConfirmStableMs = 60000;
 constexpr uint32_t ConfirmDeadlineMs = 10 * 60 * 1000;
 
 enum class Stage : uint8_t { Idle, Checking, Downloading, Waiting, Writing, Verifying, Reboot, Failed };
-enum class Request : uint8_t { None, Check, Install, Notes };
+enum class Request : uint8_t { None, Check, ScheduledCheck, Install, AutoInstall, Notes };
 
 const char *stageName(Stage stage) {
   switch (stage) {
@@ -78,6 +78,7 @@ struct Credentials {
 struct Shared {
   OtaStatus published;
   OtaManifest::Fields candidate;  // valid while published.candidate is not empty
+  char manualVersion[sizeof(OtaManifest::Fields::version)] = {};
   Credentials credentials;
   OtaReleaseNotes candidateNotes;
   OtaReleaseNotes installedNotes;
@@ -570,20 +571,26 @@ void clearCandidate() {
   portEXIT_CRITICAL(&stateLock);
 }
 
-void storeCandidate(const OtaManifest::Fields &fields, const OtaReleaseNotes &notes) {
+bool storeCandidate(const OtaManifest::Fields &fields, const OtaReleaseNotes &notes, Request request) {
   char result[64] = {};
   snprintf(result, sizeof result, "发现新版本 %s", fields.version);
   portENTER_CRITICAL(&stateLock);
+  const bool changed = !OtaManifest::sameVersion(shared.published.candidate, fields.version);
+  const bool confirm = request == Request::Check || (request == Request::Install && changed);
+  if (confirm) copyText(shared.manualVersion, sizeof shared.manualVersion, fields.version);
   shared.candidate = fields;
   shared.candidateNotes = notes;
   copyText(shared.published.candidate, sizeof shared.published.candidate, fields.version);
   copyText(shared.published.result, sizeof shared.published.result, result);
+  const bool install = (request == Request::Install && !confirm) ||
+      (request == Request::AutoInstall && !OtaManifest::sameVersion(shared.manualVersion, fields.version));
   portEXIT_CRITICAL(&stateLock);
+  return install;
 }
 
 void runInstall();
 
-void runCheck(bool thenInstall) {
+void runCheck(Request request) {
   publishStage(Stage::Checking, "正在检查更新");
   OtaManifest::Fields fields;
   char error[ErrorCapacity] = {};
@@ -598,6 +605,7 @@ void runCheck(bool thenInstall) {
   localTime(checked, sizeof checked);
   portENTER_CRITICAL(&stateLock);
   copyText(shared.published.lastCheck, sizeof shared.published.lastCheck, checked);
+  shared.firstCheckStarted = true;
   shared.lastCheckMs = uptime_ms();
   if (fetched) shared.manifestSeen = true;
   portEXIT_CRITICAL(&stateLock);
@@ -623,8 +631,7 @@ void runCheck(bool thenInstall) {
     publishStage(Stage::Idle, "跳过已知问题版本");
     return;
   }
-  storeCandidate(fields, notes);
-  if (thenInstall) runInstall();
+  if (storeCandidate(fields, notes, request)) runInstall();
   else publishStage(Stage::Idle);
 }
 
@@ -685,7 +692,7 @@ void worker(void *) {
     portEXIT_CRITICAL(&stateLock);
     if (request == Request::None) continue;
     if (request == Request::Notes) runReleaseNotes();
-    else runCheck(request == Request::Install);
+    else runCheck(request);
     portENTER_CRITICAL(&stateLock);
     shared.active = false;
     portEXIT_CRITICAL(&stateLock);
@@ -695,8 +702,14 @@ void worker(void *) {
 bool requestUpdate(Request request) {
   const bool connected = NetworkServices::connected();
   portENTER_CRITICAL(&stateLock);
+  const bool hasCandidate = shared.published.candidate[0] != 0;
+  const bool canAutoInstall = shared.autoUpdate && shared.idle && !shared.pending && hasCandidate &&
+      !OtaManifest::sameVersion(shared.manualVersion, shared.published.candidate);
+  const bool allowed =
+      (request != Request::AutoInstall || canAutoInstall) &&
+      (request != Request::Install || hasCandidate);
   const bool accepted =
-      shared.ready && shared.configured && connected && !shared.active &&
+      allowed && shared.ready && shared.configured && connected && !shared.active &&
       shared.request == Request::None && !shared.published.busy;
   if (accepted) {
     shared.request = request;
@@ -801,33 +814,12 @@ void OtaUpdater::update(uint32_t now) {
   if (configured && connected) {
     bool due = false;
     portENTER_CRITICAL(&stateLock);
-    due = shared.firstCheckStarted ? now - shared.lastCheckMs >= shared.checkIntervalMs :
+    due = shared.firstCheckStarted ? uptime_ms() - shared.lastCheckMs >= shared.checkIntervalMs :
                                     now - shared.bootMs >= FirstCheckDelayMs;
     portEXIT_CRITICAL(&stateLock);
-    if (due && requestUpdate(Request::Check)) {
-      portENTER_CRITICAL(&stateLock);
-      shared.firstCheckStarted = true;
-      shared.lastCheckMs = now;
-      portEXIT_CRITICAL(&stateLock);
-    }
+    if (due && requestUpdate(Request::ScheduledCheck)) return;
+    requestUpdate(Request::AutoInstall);
   }
-  bool autoUpdate = false;
-  bool idle = false;
-  bool candidate = false;
-  bool active = false;
-  bool pending = false;
-  Request pendingRequest = Request::None;
-  portENTER_CRITICAL(&stateLock);
-  autoUpdate = shared.autoUpdate;
-  idle = shared.idle;
-  candidate = shared.published.candidate[0] != 0;
-  active = shared.published.busy;
-  pending = shared.pending;
-  pendingRequest = shared.request;
-  portEXIT_CRITICAL(&stateLock);
-  if (autoUpdate && idle && candidate && !active && !pending && connected &&
-      pendingRequest == Request::None)
-    requestUpdate(Request::Install);
 }
 
 OtaStatus OtaUpdater::status() {
