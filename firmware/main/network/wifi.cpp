@@ -29,7 +29,7 @@ struct Database { uint32_t version; uint8_t count; Credential items[kSavedLimit]
 using Provisioning::AccessPoint;
 Database database{}, staged{};
 AccessPoint networks[16]{};
-uint8_t networkCount = 0, automaticIndex = 0;
+uint8_t networkCount = 0, automaticIndex = 0, automaticAttempts = 0;
 constexpr char defaultApAddress[] = "10.10.10.10";
 char apAddress[sizeof("255.255.255.255")] = {};
 char apPassword[64] = {};
@@ -38,6 +38,7 @@ bool startedEvent = false, ipEvent = false, disconnectEvent = false, scanEvent =
 uint8_t disconnectReason = 0;
 bool scanning = false;
 bool stationEnabled = true;
+bool automaticConnectPending = false, automaticConnecting = false;
 // Updated by the main loop after consuming Wi-Fi events and during network switches.
 bool linked = false;
 Credential attempt{};
@@ -86,6 +87,8 @@ void tryNetwork(const Credential &credential) {
   esp_wifi_get_config(WIFI_IF_STA, &previousConfig);
   attempt = credential;
   attempting = switching = true;
+  automaticConnectPending = automaticConnecting = false;
+  automaticAttempts = 0;
   linked = false;
   switchAt = uptime_ms();
   esp_wifi_disconnect();
@@ -145,7 +148,8 @@ void startSetup() {
   if (!Provisioning::begin(apInterface, csrf)) {
     stopSetup(); say("SETUP SERVER FAILED"); return;
   }
-  scan();
+  // A saved network can connect as soon as the station starts. Scan for setup only on an unconfigured device.
+  if (!database.count) scan();
   ESP_LOGI(LogTags::Wifi, "Control hotspot: %s", WifiManager::HOTSPOT_NAME);
 }
 void failAttempt(const char *text) {
@@ -221,12 +225,14 @@ bool WifiManager::forgetSaved(const char *ssid) {
   --next.count;
   if (!persist(next)) { say("SAVE FAILED - TRY AGAIN"); return false; }
   database = next;
+  automaticAttempts = 0;
   wifi_config_t config{};
   const bool current = esp_wifi_get_config(WIFI_IF_STA, &config) == ESP_OK &&
       !strcmp(reinterpret_cast<const char *>(config.sta.ssid), ssid);
   if (current) {
     linked = false;
     attempting = switching = false;
+    automaticConnectPending = automaticConnecting = false;
     memset(&attempt, 0, sizeof(attempt));
     esp_wifi_disconnect();
     wifi_config_t empty{};
@@ -253,8 +259,18 @@ void WifiManager::update(uint32_t now) {
     if (scanned) esp_wifi_clear_ap_list();
     return;
   }
+  if (start && database.count) {
+    automaticAttempts = 0;
+    automaticConnectPending = true;
+  }
   if (disconnected) {
     linked = false;
+    if (automaticConnecting && reason == WIFI_REASON_NO_AP_FOUND) {
+      // Try each saved network once before waiting for the next round.
+      automaticConnectPending = automaticAttempts < database.count;
+      lastAutomaticAt = uptime_ms();
+    }
+    automaticConnecting = false;
     if (!attempting) say("DISCONNECTED - CHECK PASSWORD");
   }
   if (connectRequest) tryNetwork(request);
@@ -289,6 +305,8 @@ void WifiManager::update(uint32_t now) {
     wifi_ap_record_t ap{};
     if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
       linked = true;
+      automaticConnectPending = automaticConnecting = false;
+      automaticAttempts = 0;
       if (attempting && !strncmp(reinterpret_cast<char *>(ap.ssid), attempt.ssid, 32)) {
         staged = database;
         const int existing = savedIndex(attempt.ssid);
@@ -313,11 +331,23 @@ void WifiManager::update(uint32_t now) {
   if (attempting && !switching && (disconnected || now - attemptAt >= 30000)) {
     char value[64]; snprintf(value, sizeof(value), "FAILED (%u) - CHECK PASSWORD", reason); failAttempt(value);
   }
-  if (!attempting && !linked && database.count && !scanning && (start || now - lastAutomaticAt >= AppSettings::WIFI_RETRY_MS)) {
-    const bool configured = configure(database.items[automaticIndex % database.count]);
-    automaticIndex = (automaticIndex + 1) % database.count;
-    lastAutomaticAt = now;
-    if (configured) esp_wifi_connect();
+  const uint32_t automaticNow = uptime_ms();
+  const bool retryDue = automaticNow - lastAutomaticAt >= AppSettings::WIFI_RETRY_MS;
+  if (!attempting && !linked && database.count && !scanning && (automaticConnectPending || retryDue)) {
+    if (!automaticConnectPending) automaticAttempts = 0;
+    automaticConnectPending = false;
+    automaticConnecting = false;
+    ++automaticAttempts;
+    const uint8_t index = automaticIndex % database.count;
+    automaticIndex = (index + 1) % database.count;
+    lastAutomaticAt = automaticNow;
+    ESP_LOGI(LogTags::Wifi, "Connecting to saved Wi-Fi (%u/%u)",
+             static_cast<unsigned>(index + 1), static_cast<unsigned>(database.count));
+    if (configure(database.items[index])) {
+      const esp_err_t result = esp_wifi_connect();
+      automaticConnecting = result == ESP_OK;
+      if (!automaticConnecting) ESP_LOGW(LogTags::Wifi, "Could not start connection: %s", esp_err_to_name(result));
+    }
   }
 }
 bool WifiManager::isLinked() { return linked; }
@@ -329,12 +359,14 @@ bool WifiManager::setEnabled(bool enabled) {
     if (error != ESP_OK && error != ESP_ERR_WIFI_NOT_CONNECT) return false;
     if (scanning) esp_wifi_scan_stop();
     scanning = linked = attempting = switching = false;
+    automaticConnectPending = automaticConnecting = false;
+    automaticAttempts = 0;
     attempt = {};
     previousConfig = {};
     Provisioning::setNetworks(networks, 0);
   } else {
     automaticIndex = 0;
-    lastAutomaticAt = uptime_ms() - AppSettings::WIFI_RETRY_MS;
+    automaticConnectPending = true;
   }
   stationEnabled = enabled;
   say(!enabled ? "WI-FI OFF" : database.count ? "WAITING FOR WI-FI" : "NO SAVED NETWORK - PHONE SETUP");
