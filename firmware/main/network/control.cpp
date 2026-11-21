@@ -20,6 +20,8 @@
 #include <stdlib.h>
 
 namespace {
+extern const char installedReleaseNotes[] asm("_binary_installed_release_notes_json_start");
+
 using Settings::Key;
 struct Request {
   const Settings::Descriptor *option = nullptr;
@@ -197,24 +199,6 @@ esp_err_t Control::state(httpd_req_t *req) {
         cJSON_AddStringToObject(ota, "candidateNotes", release.text);
         cJSON_AddStringToObject(ota, "candidateDate", release.date);
       }
-      switch (OtaUpdater::installedNotes(release)) {
-        case OtaNotesState::Loading:
-          cJSON_AddStringToObject(ota, "notesState", "loading");
-          break;
-        case OtaNotesState::Ready:
-          cJSON_AddStringToObject(ota, "notesState", "ready");
-          cJSON_AddStringToObject(ota, "installedNotes", release.text);
-          cJSON_AddStringToObject(ota, "installedDate", release.date);
-          break;
-        case OtaNotesState::Missing:
-          cJSON_AddStringToObject(ota, "notesState", "missing");
-          break;
-        case OtaNotesState::Failed:
-          cJSON_AddStringToObject(ota, "notesState", "failed");
-          break;
-        case OtaNotesState::Idle:
-          break;
-      }
     }
     if (indoor.valid) {
       cJSON_AddNumberToObject(root, "temperatureC", indoor.temperature);
@@ -276,13 +260,16 @@ esp_err_t Control::command(httpd_req_t *req, const char *body) {
     char name[16] = {};
     snprintf(name, sizeof name, "%s", action->valuestring);
     cJSON_Delete(json);
+    if (!strcmp(name, "otaNotes")) {
+      httpd_resp_set_type(req, "application/json");
+      httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+      return httpd_resp_sendstr(req, installedReleaseNotes);
+    }
     bool accepted = false;
     if (!strcmp(name, "otaCheck"))
       accepted = OtaUpdater::checkNow();
     else if (!strcmp(name, "otaInstall"))
       accepted = OtaUpdater::installNow();
-    else if (!strcmp(name, "otaNotes"))
-      accepted = OtaUpdater::loadReleaseNotes();
     else
       return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "未知操作");
     if (!accepted) {

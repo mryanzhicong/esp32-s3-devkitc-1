@@ -49,7 +49,7 @@ constexpr uint32_t ConfirmStableMs = 60000;
 constexpr uint32_t ConfirmDeadlineMs = 10 * 60 * 1000;
 
 enum class Stage : uint8_t { Idle, Checking, Downloading, Waiting, Writing, Verifying, Reboot, Failed };
-enum class Request : uint8_t { None, Check, ScheduledCheck, Install, AutoInstall, Notes };
+enum class Request : uint8_t { None, Check, ScheduledCheck, Install, AutoInstall };
 
 const char *stageName(Stage stage) {
   switch (stage) {
@@ -81,8 +81,6 @@ struct Shared {
   char manualVersion[sizeof(OtaManifest::Fields::version)] = {};
   Credentials credentials;
   OtaReleaseNotes candidateNotes;
-  OtaReleaseNotes installedNotes;
-  OtaNotesState notesState = OtaNotesState::Idle;
   Request request = Request::None;
   bool active = false;
   bool ready = false;
@@ -296,7 +294,7 @@ bool parseManifest(const char *body, OtaManifest::Fields &fields, OtaReleaseNote
 }
 
 bool httpGetManifest(const char *url, OtaManifest::Fields &fields, OtaReleaseNotes &notes,
-                     char *error, size_t errorSize, bool *missing = nullptr) {
+                     char *error, size_t errorSize) {
   if (strncmp(url, "https://", 8) != 0)
     return fail(error, errorSize, "清单地址必须使用 HTTPS");
   esp_http_client_config_t config = {};
@@ -333,7 +331,6 @@ bool httpGetManifest(const char *url, OtaManifest::Fields &fields, OtaReleaseNot
     return fail(error, errorSize, "下载账号被拒绝");
   }
   if (status != 200) {
-    if (missing) *missing = status == 404;
     esp_http_client_cleanup(client);
     snprintf(error, errorSize, "清单返回 HTTP %d", status);
     return false;
@@ -657,30 +654,6 @@ void runInstall() {
   }
 }
 
-void runReleaseNotes() {
-  const auto *running = esp_app_get_description();
-  char name[OtaManifest::ImageCapacity] = {};
-  snprintf(name, sizeof name, "manifest-%.31s.json", running->version);
-  char url[UrlCapacity] = {};
-  OtaReleaseNotes release;
-  OtaNotesState state = OtaNotesState::Failed;
-  if (OtaManifest::siblingUrl(FirmwareConfig::FIRMWARE_URL, name, url, sizeof url)) {
-    OtaManifest::Fields metadata;
-    char error[ErrorCapacity] = {};
-    bool missing = false;
-    if (httpGetManifest(url, metadata, release, error, sizeof error, &missing) &&
-        OtaManifest::sameVersion(metadata.version, running->version)) {
-      state = release.text[0] ? OtaNotesState::Ready : OtaNotesState::Missing;
-    } else if (missing) {
-      state = OtaNotesState::Missing;
-    }
-  }
-  portENTER_CRITICAL(&stateLock);
-  shared.installedNotes = release;
-  shared.notesState = state;
-  portEXIT_CRITICAL(&stateLock);
-}
-
 void worker(void *) {
   for (;;) {
     xSemaphoreTake(wake, pdMS_TO_TICKS(500));
@@ -691,8 +664,7 @@ void worker(void *) {
     shared.active = request != Request::None;
     portEXIT_CRITICAL(&stateLock);
     if (request == Request::None) continue;
-    if (request == Request::Notes) runReleaseNotes();
-    else runCheck(request);
+    runCheck(request);
     portENTER_CRITICAL(&stateLock);
     shared.active = false;
     portEXIT_CRITICAL(&stateLock);
@@ -711,10 +683,7 @@ bool requestUpdate(Request request) {
   const bool accepted =
       allowed && shared.ready && shared.configured && connected && !shared.active &&
       shared.request == Request::None && !shared.published.busy;
-  if (accepted) {
-    shared.request = request;
-    if (request == Request::Notes) shared.notesState = OtaNotesState::Loading;
-  }
+  if (accepted) shared.request = request;
   portEXIT_CRITICAL(&stateLock);
   if (accepted) xSemaphoreGive(wake);
   return accepted;
@@ -848,22 +817,12 @@ bool OtaUpdater::checkNow() { return requestUpdate(Request::Check); }
 
 bool OtaUpdater::installNow() { return requestUpdate(Request::Install); }
 
-bool OtaUpdater::loadReleaseNotes() { return requestUpdate(Request::Notes); }
-
 bool OtaUpdater::candidateNotes(const char *version, OtaReleaseNotes &release) {
   portENTER_CRITICAL(&stateLock);
   const bool matches = version[0] && OtaManifest::sameVersion(version, shared.published.candidate);
   if (matches) release = shared.candidateNotes;
   portEXIT_CRITICAL(&stateLock);
   return matches;
-}
-
-OtaNotesState OtaUpdater::installedNotes(OtaReleaseNotes &release) {
-  portENTER_CRITICAL(&stateLock);
-  const OtaNotesState state = shared.notesState;
-  if (state == OtaNotesState::Ready) release = shared.installedNotes;
-  portEXIT_CRITICAL(&stateLock);
-  return state;
 }
 
 void OtaUpdater::setActivity(bool idle, bool voiceBusy) {

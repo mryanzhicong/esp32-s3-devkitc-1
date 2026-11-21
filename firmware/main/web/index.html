@@ -1536,7 +1536,6 @@ details[open] summary .icon{transform:rotate(90deg)}
     var release = data.ota || {};
     el('otaCandidateNotes').hidden = !ota.candidate || !release.candidateNotes;
     renderReleaseNotes('otaCandidate', release.candidateDate, release.candidateNotes);
-    renderInstalledNotes(data);
     el('otaBadRow').hidden = !ota.badVersion;
     el('otaBadVersion').textContent = ota.badVersion;
     el('otaNotice').hidden = ota.configured;
@@ -1579,41 +1578,30 @@ details[open] summary .icon{transform:rotate(90deg)}
     list.hidden = lines.length === 0;
   }
 
-  var notesError = '';
-  function renderInstalledNotes(data) {
-    if (!el('otaNotesDialog').open) return;
-    var release = data.ota || {};
-    var show = !notesError && release.notesState === 'ready';
-    renderReleaseNotes('otaInstalled', show ? release.installedDate : '', show ? release.installedNotes : '');
-    var message = el('otaNotesMessage');
-    message.hidden = show;
-    message.textContent = notesError || (release.notesState === 'missing' ? '暂无更新说明' :
-      release.notesState === 'failed' ? '读取更新说明失败，请重试' : '正在读取更新说明…');
-  }
-
+  var installedNotesRequest = 0;
   async function openInstalledNotes() {
     var data = state.control || {};
-    if (!data.version) return;
-    notesError = '';
+    var dialog = el('otaNotesDialog');
+    if (!data.version || dialog.open) return;
+    var requestId = ++installedNotesRequest;
+    var message = el('otaNotesMessage');
     el('otaNotesTitle').textContent = data.version + ' 更新说明';
-    el('otaNotesDialog').showModal();
-    renderInstalledNotes(data);
-    if (!otaOnline(data) || !otaInfo(data).configured) {
-      if (!data.ota || data.ota.notesState !== 'ready') {
-        notesError = '设备需要联网并配置 OTA 下载账号';
-        renderInstalledNotes(data);
-      }
-      return;
-    }
+    renderReleaseNotes('otaInstalled', '', '');
+    message.hidden = false;
+    message.textContent = '正在读取更新说明…';
+    dialog.showModal();
     try {
-      await post('/control', { action: 'otaNotes' });
-      data = state.control || {};
-      if (data.ota) data.ota.notesState = 'loading';
-      renderInstalledNotes(data);
-      refresh(true);
+      var release = await post('/control', { action: 'otaNotes' });
+      if (!dialog.open || requestId !== installedNotesRequest) return;
+      if (!release.version || !Array.isArray(release.notes)) throw new Error('读取更新说明失败，请重试');
+      el('otaNotesTitle').textContent = release.version + ' 更新说明';
+      renderReleaseNotes('otaInstalled', release.released_at, release.notes.join('\n'));
+      message.hidden = release.notes.length > 0;
+      message.textContent = '暂无更新说明';
     } catch (error) {
-      notesError = error.message || '读取更新说明失败，请重试';
-      renderInstalledNotes(state.control || {});
+      if (dialog.open && requestId === installedNotesRequest) {
+        message.textContent = error.message || '读取更新说明失败，请重试';
+      }
     }
   }
 
@@ -2294,7 +2282,9 @@ details[open] summary .icon{transform:rotate(90deg)}
           badVersion: '',
           lastCheck: '21:40:12',
           result: '已是最新版本',
-          busy: false
+          busy: false,
+          installedDate: '2026-11-20',
+          installedNotes: ['优化语音和 OTA 的内存使用。']
         },
         partitions: [
           { label: 'nvs', type: 'data/nvs', offset: 0x9000, used: 18432, total: 20480 },
@@ -2375,18 +2365,13 @@ details[open] summary .icon{transform:rotate(90deg)}
   }
   function mockOtaAction(action) {
     var ota = mock.control.ota;
+    if (action === 'otaNotes') {
+      return { action: action, ok: true, version: mock.control.version,
+        released_at: ota.installedDate, notes: ota.installedNotes };
+    }
     if (!mock.control.settings.wifiEnabled || !mock.control.ssid) throw new Error('Wi-Fi 未连接');
     if (!ota.configured) throw new Error('未配置 OTA 下载账号');
     if (ota.busy) throw new Error('设备忙，请稍候');
-    if (action === 'otaNotes') {
-      ota.notesState = 'loading';
-      setTimeout(function () {
-        ota.notesState = 'ready';
-        ota.installedDate = '2026-11-20';
-        ota.installedNotes = '优化语音和 OTA 的内存使用。';
-      }, 500);
-      return { action: action, ok: true };
-    }
     if (action === 'otaCheck') {
       ota.stage = 'checking';
       ota.busy = true;
@@ -2408,6 +2393,8 @@ details[open] summary .icon{transform:rotate(90deg)}
     }
     if (!ota.candidate) throw new Error('没有可安装的新版本');
     var nextVersion = ota.candidate;
+    var nextDate = ota.candidateDate || '';
+    var nextNotes = (ota.candidateNotes || '').split('\n').filter(Boolean);
     ota.stage = 'downloading';
     ota.busy = true;
     ota.progress = 0;
@@ -2431,6 +2418,8 @@ details[open] summary .icon{transform:rotate(90deg)}
         ota.result = '固件已写入，设备即将重启';
         setTimeout(function () {
           mock.control.version = nextVersion;
+          ota.installedDate = nextDate;
+          ota.installedNotes = nextNotes;
           mock.control.partition = mock.control.partition === 'ota_0' ? 'ota_1' : 'ota_0';
           mock.control.otaPending = true;
           ota.stage = 'idle';

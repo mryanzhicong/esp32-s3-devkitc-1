@@ -16,6 +16,24 @@ if(web_gzip_result OR NOT EXISTS "${web_page_gzip}")
     message(FATAL_ERROR "Failed to generate ${web_page_gzip}: ${web_gzip_result} ${web_gzip_error}")
 endif()
 
+# The installed notes travel with this app image. CMake reconfigures when the
+# changelog or generator changes, including when building from the IDE.
+set(changelog "${CMAKE_CURRENT_LIST_DIR}/../CHANGELOG.md")
+set(release_notes_generator "${CMAKE_CURRENT_LIST_DIR}/../tools/make_release_notes.py")
+set(installed_notes "${CMAKE_CURRENT_BINARY_DIR}/installed_release_notes.json")
+idf_build_get_property(firmware_version PROJECT_VER)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${changelog}" "${release_notes_generator}")
+execute_process(
+    COMMAND "${python}" "${release_notes_generator}" "${changelog}" "${firmware_version}" "${installed_notes}"
+    RESULT_VARIABLE release_notes_result
+    ERROR_VARIABLE release_notes_message
+    ERROR_STRIP_TRAILING_WHITESPACE)
+if(NOT release_notes_result STREQUAL "0")
+    message(FATAL_ERROR "Failed to embed release notes: ${release_notes_message}")
+elseif(release_notes_message)
+    message(WARNING "${release_notes_message}")
+endif()
+
 idf_component_register(
     SRCS "app_main.cpp"
          "app/controller.cpp" "app/settings.cpp" "app/console_config.cpp"
@@ -37,6 +55,7 @@ idf_component_register(
              esp_app_format spi_flash esp_http_server esp_websocket_client
              app_update console
     EMBED_FILES "web/index.html.gz"
+    EMBED_TXTFILES "${installed_notes}"
 )
 
 idf_component_get_property(lvgl_lib lvgl__lvgl COMPONENT_LIB)

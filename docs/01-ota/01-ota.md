@@ -65,7 +65,7 @@ ota/portable/
 | `GET /ota/portable/manifest.json` | HTTPS Basic | 静态 JSON，字段为 `board`、`project`、`version`、`image`、`size`、`sha256`，可选 `released_at` 和 `notes` |
 | `GET /ota/portable/<版本化镜像名>.bin` | HTTPS Basic | 应用镜像，带 `Content-Length` |
 
-- 发布时根据构建产物和 `firmware/CHANGELOG.md` 生成清单。带版本清单用于查看已安装版本的说明，`manifest.json` 用于检查更新。版本须与镜像头中的版本一致。设备按 `board` 和 `project` 检查兼容性。
+- 发布时根据构建产物和 `firmware/CHANGELOG.md` 生成清单。`manifest.json` 用于检查更新和显示候选版本说明。带版本清单供旧版固件查阅已安装版本的说明。新版固件在构建时从同一份 `CHANGELOG.md` 嵌入当前版本的说明，管理页通过设备本地接口读取。版本须与镜像头中的版本一致。设备按 `board` 和 `project` 检查兼容性。
 - 设备只接受清单同目录下的镜像文件名，拒绝绝对 URL、路径穿越和重定向。
 - 下载失败时从头重试。设备在本机记录 OTA 结果，日志中省略凭据。
 
