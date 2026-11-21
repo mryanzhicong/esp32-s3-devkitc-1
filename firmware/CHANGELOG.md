@@ -2,6 +2,9 @@
 
 ```spec
 %changelog
+* Sat Nov 21 2026 DevKitC-Portable - 1.0.3
+- 将 LVGL 的 28 KiB 任务栈移到 PSRAM。实板开启 AI 后，内部 RAM 已用减少约 28 KiB。
+
 * Fri Nov 20 2026 DevKitC-Portable - 1.0.2
 - 设置页新增 OTA 检查间隔，可选 1、6、12、24 小时，默认 6 小时。选择会保存，重启后继续生效。
 - 修复手机网页的更新说明弹窗偏到左上角的问题，弹窗现在居中显示。

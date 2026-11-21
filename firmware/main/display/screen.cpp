@@ -61,7 +61,7 @@ bool startTftUi() {
   lvgl_port_cfg_t portConfig = ESP_LVGL_PORT_INIT_CONFIG();
   // FreeType's gray rasterizer can allocate a 16 KiB buffer on the caller's stack.
   portConfig.task_stack = 28 * 1024;
-  portConfig.task_stack_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  portConfig.task_stack_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
   if (lvgl_port_init(&portConfig) != ESP_OK) return false;
   if (lvgl_port_lock(0)) {
     const bool fontsLoaded = TftFonts::load(uiFonts);
