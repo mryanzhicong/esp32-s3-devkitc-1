@@ -48,7 +48,7 @@ constexpr uint32_t FirstCheckDelayMs = 20000;
 constexpr uint32_t ConfirmStableMs = 60000;
 constexpr uint32_t ConfirmDeadlineMs = 10 * 60 * 1000;
 
-enum class Stage : uint8_t { Idle, Checking, Downloading, Verifying, Reboot, Failed };
+enum class Stage : uint8_t { Idle, Checking, Downloading, Waiting, Writing, Verifying, Reboot, Failed };
 enum class Request : uint8_t { None, Check, Install, Notes };
 
 const char *stageName(Stage stage) {
@@ -56,6 +56,8 @@ const char *stageName(Stage stage) {
     case Stage::Idle: return "idle";
     case Stage::Checking: return "checking";
     case Stage::Downloading: return "downloading";
+    case Stage::Waiting: return "waiting";
+    case Stage::Writing: return "writing";
     case Stage::Verifying: return "verifying";
     case Stage::Reboot: return "reboot";
     case Stage::Failed: return "failed";
@@ -64,7 +66,8 @@ const char *stageName(Stage stage) {
 }
 
 bool stageBusy(Stage stage) {
-  return stage == Stage::Checking || stage == Stage::Downloading || stage == Stage::Verifying;
+  return stage == Stage::Checking || stage == Stage::Downloading || stage == Stage::Waiting ||
+         stage == Stage::Writing || stage == Stage::Verifying;
 }
 
 struct Credentials {
@@ -88,6 +91,7 @@ struct Shared {
   bool autoUpdate = false;
   uint32_t checkIntervalMs = Settings::OTA_CHECK_INTERVAL_MS[Settings::OTA_CHECK_INTERVAL_DEFAULT];
   bool idle = false;
+  bool voiceBusy = false;
   bool firstCheckStarted = false;
   uint32_t bootMs = 0;
   uint32_t lastCheckMs = 0;
@@ -387,7 +391,7 @@ bool partitionDigest(const esp_partition_t *slot, uint32_t length, char hex[OtaM
   return OtaManifest::formatDigest(digest, hex);
 }
 
-bool downloadImage(const char *url, const esp_partition_t *slot, const OtaManifest::Fields &fields,
+bool downloadImage(const char *url, char *image, const OtaManifest::Fields &fields,
                    char *error, size_t errorSize) {
   if (strncmp(url, "https://", 8) != 0)
     return fail(error, errorSize, "固件下载地址必须使用 HTTPS");
@@ -427,19 +431,16 @@ bool downloadImage(const char *url, const esp_partition_t *slot, const OtaManife
   if (contentLength != fields.size)
     return fail(error, errorSize, "镜像大小与清单不符");
 
-  const std::unique_ptr<char, decltype(&free)> buffer(
-      static_cast<char *>(heap_caps_malloc(ReadBackChunk, MALLOC_CAP_8BIT)), free);
-  if (!buffer) return fail(error, errorSize, "内存不足");
   constexpr int DescriptionOffset = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
   constexpr int HeaderLength = DescriptionOffset + sizeof(esp_app_desc_t);
   static_assert(HeaderLength <= ReadBackChunk);
   if (fields.size < HeaderLength ||
-      esp_http_client_read_response(client.get(), buffer.get(), HeaderLength) != HeaderLength)
+      esp_http_client_read_response(client.get(), image, HeaderLength) != HeaderLength)
     return fail(error, errorSize, "读取镜像头失败");
 
   esp_app_desc_t description = {};
-  memcpy(&description, buffer.get() + DescriptionOffset, sizeof description);
-  if (static_cast<uint8_t>(buffer.get()[0]) != ESP_IMAGE_HEADER_MAGIC ||
+  memcpy(&description, image + DescriptionOffset, sizeof description);
+  if (static_cast<uint8_t>(image[0]) != ESP_IMAGE_HEADER_MAGIC ||
       description.magic_word != ESP_APP_DESC_MAGIC_WORD)
     return fail(error, errorSize, "镜像头无效");
   if (strncmp(description.project_name, fields.project, sizeof description.project_name) != 0)
@@ -447,33 +448,54 @@ bool downloadImage(const char *url, const esp_partition_t *slot, const OtaManife
   if (strncmp(description.version, fields.version, sizeof description.version) != 0)
     return fail(error, errorSize, "镜像版本与清单不符");
 
+  uint32_t downloaded = HeaderLength;
+  while (downloaded < fields.size) {
+    const uint32_t chunk = std::min(fields.size - downloaded, ReadBackChunk);
+    const int received = esp_http_client_read(client.get(), image + downloaded, chunk);
+    if (received <= 0) break;
+    downloaded += received;
+    publishProgress(static_cast<uint8_t>(downloaded * 100u / fields.size));
+    vTaskDelay(1);
+  }
+  if (downloaded != fields.size || !esp_http_client_is_complete_data_received(client.get()))
+    return fail(error, errorSize, "下载不完整");
+  return true;
+}
+
+bool isVoiceBusy() {
+  portENTER_CRITICAL(&stateLock);
+  const bool busy = shared.voiceBusy;
+  portEXIT_CRITICAL(&stateLock);
+  return busy;
+}
+
+bool writeImage(const esp_partition_t *slot, const char *image, uint32_t size,
+                char *error, size_t errorSize) {
+  // Stage writes in internal RAM so Flash operations can disable the PSRAM cache.
+  const std::unique_ptr<char, decltype(&free)> buffer(
+      static_cast<char *>(heap_caps_malloc(ReadBackChunk, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+      free);
+  if (!buffer) return fail(error, errorSize, "写入缓冲区内存不足");
+
   esp_ota_handle_t handle = 0;
   esp_err_t result = esp_ota_begin(slot, OTA_WITH_SEQUENTIAL_WRITES, &handle);
   if (result != ESP_OK) {
     snprintf(error, errorSize, "无法打开目标分区：%s", esp_err_to_name(result));
     return false;
   }
-  result = esp_ota_write(handle, buffer.get(), HeaderLength);
-  uint32_t written = HeaderLength;
-  while (result == ESP_OK && written < fields.size) {
-    const uint32_t remaining = fields.size - written;
-    const int received = esp_http_client_read(client.get(), buffer.get(),
-                                              remaining < ReadBackChunk ? remaining : ReadBackChunk);
-    if (received <= 0) break;
-    result = esp_ota_write(handle, buffer.get(), received);
-    if (result != ESP_OK) break;
-    written += received;
-    publishProgress(static_cast<uint8_t>(written * 100u / fields.size));
+  uint32_t written = 0;
+  while (written < size) {
+    const uint32_t chunk = std::min(size - written, ReadBackChunk);
+    memcpy(buffer.get(), image + written, chunk);
+    result = esp_ota_write(handle, buffer.get(), chunk);
+    if (result != ESP_OK) {
+      esp_ota_abort(handle);
+      snprintf(error, errorSize, "写入固件失败：%s", esp_err_to_name(result));
+      return false;
+    }
+    written += chunk;
+    publishProgress(static_cast<uint8_t>(written * 100u / size));
     vTaskDelay(1);
-  }
-  if (result != ESP_OK) {
-    esp_ota_abort(handle);
-    snprintf(error, errorSize, "写入固件失败：%s", esp_err_to_name(result));
-    return false;
-  }
-  if (written != fields.size || !esp_http_client_is_complete_data_received(client.get())) {
-    esp_ota_abort(handle);
-    return fail(error, errorSize, "下载不完整");
   }
 
   result = esp_ota_end(handle);
@@ -495,8 +517,27 @@ bool installImage(const OtaManifest::Fields &fields, char *error, size_t errorSi
   if (!OtaManifest::imageUrl(FirmwareConfig::FIRMWARE_URL, fields.image, url, sizeof url))
     return fail(error, errorSize, "镜像名无效");
 
+  std::unique_ptr<char, decltype(&free)> image(
+      static_cast<char *>(heap_caps_malloc(fields.size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)),
+      free);
+  if (!image) return fail(error, errorSize, "PSRAM 不足，无法暂存固件");
   publishStage(Stage::Downloading, "正在下载固件");
-  if (!downloadImage(url, slot, fields, error, errorSize)) return false;
+  ESP_LOGI(LogTags::Ota, "Downloading %s to PSRAM", fields.version);
+  if (!downloadImage(url, image.get(), fields, error, errorSize)) return false;
+  ESP_LOGI(LogTags::Ota, "Download complete in PSRAM");
+
+  if (isVoiceBusy()) {
+    publishStage(Stage::Waiting, "等待语音结束");
+    ESP_LOGI(LogTags::Ota, "Waiting for voice turn to finish");
+    do {
+      vTaskDelay(pdMS_TO_TICKS(50));
+    } while (isVoiceBusy());
+  }
+
+  publishStage(Stage::Writing, "正在写入固件");
+  ESP_LOGI(LogTags::Ota, "Writing %s to <%s>", fields.version, slot->label);
+  if (!writeImage(slot, image.get(), fields.size, error, errorSize)) return false;
+  image.reset();
 
   publishStage(Stage::Verifying, "正在校验固件");
   char digest[OtaManifest::Sha256Capacity] = {};
@@ -833,9 +874,10 @@ OtaNotesState OtaUpdater::installedNotes(OtaReleaseNotes &release) {
   return state;
 }
 
-void OtaUpdater::setIdle(bool idle) {
+void OtaUpdater::setActivity(bool idle, bool voiceBusy) {
   portENTER_CRITICAL(&stateLock);
   shared.idle = idle;
+  shared.voiceBusy = voiceBusy;
   portEXIT_CRITICAL(&stateLock);
 }
 

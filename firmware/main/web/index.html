@@ -1486,6 +1486,8 @@ details[open] summary .icon{transform:rotate(90deg)}
   var OTA_STAGE_TEXT = {
     checking: '正在检查更新',
     downloading: '正在下载固件',
+    waiting: '等待语音结束',
+    writing: '正在写入固件',
     verifying: '正在校验固件',
     reboot: '固件已写入，设备即将重启'
   };
@@ -1498,7 +1500,7 @@ details[open] summary .icon{transform:rotate(90deg)}
       stage: stage,
       progress: progress === null ? 0 : Math.max(0, Math.min(100, Math.round(progress))),
       busy: raw.busy === true || stage === 'checking' || stage === 'downloading' ||
-        stage === 'verifying' || stage === 'reboot',
+        stage === 'waiting' || stage === 'writing' || stage === 'verifying' || stage === 'reboot',
       configured: raw.configured !== false,
       candidate: typeof raw.candidate === 'string' ? raw.candidate : '',
       badVersion: typeof raw.badVersion === 'string' ? raw.badVersion : '',
@@ -1537,10 +1539,11 @@ details[open] summary .icon{transform:rotate(90deg)}
     el('otaNotice').hidden = ota.configured;
 
     var stageText = OTA_STAGE_TEXT[ota.stage] || '';
-    if (ota.stage === 'downloading') stageText = '正在下载固件 ' + ota.progress + '%';
+    var transferring = ota.stage === 'downloading' || ota.stage === 'writing';
+    if (transferring) stageText += ' ' + ota.progress + '%';
     el('otaProgressWrap').hidden = !stageText;
     el('otaStageText').textContent = stageText || '—';
-    el('otaProgressBar').hidden = ota.stage !== 'downloading' && ota.stage !== 'verifying';
+    el('otaProgressBar').hidden = !transferring && ota.stage !== 'verifying';
     el('otaProgressFill').style.width = (ota.stage === 'verifying' ? 100 : ota.progress) + '%';
 
     var failed = el('otaFailed');
@@ -2411,6 +2414,12 @@ details[open] summary .icon{transform:rotate(90deg)}
       progress = Math.min(100, progress + 10);
       ota.progress = progress;
       if (progress < 100) return;
+      if (ota.stage === 'downloading') {
+        ota.stage = 'writing';
+        ota.result = '正在写入固件';
+        ota.progress = progress = 0;
+        return;
+      }
       clearInterval(timer);
       ota.stage = 'verifying';
       ota.result = '正在校验固件';

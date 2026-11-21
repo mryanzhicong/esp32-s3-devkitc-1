@@ -2,6 +2,10 @@
 
 ```spec
 %changelog
+* Sat Nov 21 2026 DevKitC-Portable - 1.0.4
+- OTA 先将完整固件下载到 PSRAM，等待本轮语音结束后再写入 Flash。
+- 网页和 TFT 分别显示下载、等待语音、写入和校验状态，便于定位播放卡顿发生的阶段。
+
 * Sat Nov 21 2026 DevKitC-Portable - 1.0.3
 - 将 LVGL 的 28 KiB 任务栈移到 PSRAM。实板开启 AI 后，内部 RAM 已用减少约 28 KiB。
 

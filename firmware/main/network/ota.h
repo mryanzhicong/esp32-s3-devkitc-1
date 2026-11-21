@@ -11,8 +11,8 @@ struct OtaStatus {
   bool pendingVerify = false;  // the running image waits for its confirmation
   bool configured = false;     // update URL and download credentials are available
   bool busy = false;           // a check, download or verification is running
-  char stage[12] = "idle";     // idle, checking, downloading, verifying, reboot, failed
-  uint8_t progress = 0;        // 0-100 while downloading
+  char stage[12] = "idle";     // idle, checking, downloading, waiting, writing, verifying, reboot, failed
+  uint8_t progress = 0;        // 0-100 while downloading or writing
   char candidate[32] = "";     // version offered by the manifest, empty when none
   char badVersion[32] = "";    // version skipped after it was rolled back
   char lastCheck[16] = "";     // local time of the last finished check
@@ -46,7 +46,7 @@ OtaNotesState installedNotes(OtaReleaseNotes &release);
 
 // Published by the controller: automatic installs only start while the device is
 // idle, and only when the "automatic update" setting is enabled.
-void setIdle(bool idle);
+void setActivity(bool idle, bool voiceBusy);
 void setSchedule(bool autoInstall, uint32_t checkIntervalMs);
 
 // OTA download credentials live in NVS and are configured once over USB.

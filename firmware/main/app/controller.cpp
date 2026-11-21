@@ -186,6 +186,10 @@ void drawTft(TftUi::View &view, const VoiceStatus &voice, uint32_t now) {
     char stageText[40] = {};
     if (!strcmp(ota.stage, "downloading"))
       snprintf(stageText, sizeof(stageText), "正在下载固件 %u%%", static_cast<unsigned>(ota.progress));
+    else if (!strcmp(ota.stage, "waiting"))
+      snprintf(stageText, sizeof(stageText), "等待语音结束");
+    else if (!strcmp(ota.stage, "writing"))
+      snprintf(stageText, sizeof(stageText), "正在写入固件 %u%%", static_cast<unsigned>(ota.progress));
     else if (!strcmp(ota.stage, "checking"))
       snprintf(stageText, sizeof(stageText), "正在检查更新");
     else if (!strcmp(ota.stage, "verifying"))
@@ -383,14 +387,14 @@ void AppController::update() {
   if (refresh) refreshBootLight = false;
   followVoiceLight(refresh);
 
-  // The update task only installs while the device is idle: no conversation, no
+  // Automatic installation requires idle time: no conversation, no
   // button input for two minutes, and no notice on the screen.
   const auto ota = OtaUpdater::status();
   const bool otaBusy = ota.busy;
   OtaUpdater::setSchedule(settings.autoUpdate, Settings::OTA_CHECK_INTERVAL_MS[settings.otaCheckInterval]);
   const bool idle = !talking && !otaBusy && !aiPage && !bootPage && !reviewing && !showingError &&
                     now - lastInputMs >= 120000;
-  OtaUpdater::setIdle(idle);
+  OtaUpdater::setActivity(idle, talking);
   static OtaStatus lastOta;
   if (ota.busy != lastOta.busy || ota.progress != lastOta.progress ||
       strcmp(ota.stage, lastOta.stage) || strcmp(ota.result, lastOta.result) ||
