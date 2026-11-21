@@ -8,4 +8,4 @@
 | TFT 和手机管理页 | [TFT 界面改版](00-ui/tft-ui-redesign.md)、[手机管理页改版](00-ui/web-ui-redesign.md)、[手机网页预览](00-ui/web-ui-preview.html) |
 | 后续开发 | [路线图](roadmap/README.md)、[01 远程 OTA 固件升级](01-ota/README.md)、[02 设备协议 v2](02-protocol-v2/02-protocol-v2.md) |
 
-PCB 顶面和底面图见[装配说明](hardware/assembly.md#安装面和方向)。[制板资料](../hardware/fabrication/README.md)、[TFT 模拟器](../simulator/README.md)和[语音网关部署](../voice-gateway/README.md)各自维护使用说明。
+载板和整机实拍见[实物照片](hardware/assembly.md#实物照片)，PCB 渲染图见[安装面和方向](hardware/assembly.md#安装面和方向)。[制板资料](../hardware/fabrication/README.md)、[TFT 模拟器](../simulator/README.md)和[语音网关部署](../voice-gateway/README.md)各自维护使用说明。

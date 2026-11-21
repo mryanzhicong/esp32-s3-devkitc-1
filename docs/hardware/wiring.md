@@ -28,10 +28,10 @@ TFT 模块丝印的 SCL、SDA 分别对应 SPI 的 SCK、MOSI。MAX98357A 的 GA
 | MAX98357A | LRC 21，BCLK 47，DIN 48，SD 39 |
 | 开关 | SW1 4，SW2 5 |
 
-SW1 控制亮灭屏，SW2 控制语音。固件为两个输入启用上拉，按下时接地。
+将屏幕摆正、TFT 排针朝上时，上方是 SW2（AI），下方是 SW1（屏幕）。固件为两个输入启用上拉，按下时接地。[实物照片](assembly.md#实物照片) · [当前按键操作](../../firmware/README.md)
 
 RTC 和 SHT41 使用独立的 I²C 总线，各自上拉到 3.3 V。上拉由模块或外部电路提供。
 
 ## 供电
 
-TFT、RTC、SHT41 和麦克风使用开发板的 3V3。功放 VIN 接开发板的 5V。首次上电使用开发板 USB 单路供电。
+TFT、RTC、SHT41 和麦克风使用开发板的 3V3。功放 VIN 接开发板的 5V。首次上电使用开发板 USB 单路供电。烧录和查看串口日志时，接开发板上标为 `UART` 的 USB-to-UART 口。两个接口的位置见[开发板侧照片](assembly.md#实物照片)。
