@@ -16,7 +16,7 @@
 
 ![voice-gateway 运行架构](docs/architecture/voice-gateway-runtime.png)
 
-图中是运行时主链路：设备经 Apache（生产部署可选）进入网关进程，由 HTTP v1 / WS v1 接口和运行时管控接入，语音管线再通过上游适配器访问百炼、DeepSeek 或 SenseAudio。可缩放的交互版是 [voice-gateway-runtime.html](docs/architecture/voice-gateway-runtime.html)（仓库里点开是源码，下载后用浏览器打开）。
+图中是运行时主链路：设备经 Apache（生产部署可选）进入网关进程，由 HTTP v1 接口、WS v1/v2 状态机和运行时管控接入；语音管线通过上游适配器访问百炼、DeepSeek 或 SenseAudio，并逐轮记录延迟计时。可缩放的交互版是 [voice-gateway-runtime.html](docs/architecture/voice-gateway-runtime.html)（仓库里点开是源码，下载后用浏览器打开）。
 
 ## 文件结构
 
