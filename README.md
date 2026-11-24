@@ -13,7 +13,7 @@
 
 便携版固件已按本版引脚、240 × 240 TFT 和两个独立按键配置。样机已点亮表盘，并完成按键发起的 WebSocket v2 语音对话。
 
-根目录的 `firmware/`、`hardware/`、`simulator/` 和 `docs/` 分别存放固件、硬件、屏幕模拟器及[项目文档](docs/README.md)。`voice-gateway/` 存放语音网关。开发计划见[路线图](docs/roadmap/README.md)，桌面版见[拆分前备份](https://github.com/mryanzhicong/esp32-s3-devkitc-1/tree/backup/pre-portable-restructure)。
+根目录的 `firmware/`、`hardware/`、`simulator/` 和 `docs/` 分别存放固件、硬件、屏幕模拟器与手机网页预览、[项目文档](docs/README.md)。`voice-gateway/` 存放语音网关。开发计划见[路线图](docs/roadmap/README.md)，桌面版见[拆分前备份](https://github.com/mryanzhicong/esp32-s3-devkitc-1/tree/backup/pre-portable-restructure)。
 
 ## 硬件概览
 

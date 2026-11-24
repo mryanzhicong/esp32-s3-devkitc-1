@@ -136,7 +136,7 @@ RGB 灯关闭时，颜色和亮度控件变灰，但仍可调整。RGB 颜色色
 2026-11-19 完成接入与文档更新。
 
 - 页面：[firmware/main/web/index.html](../../firmware/main/web/index.html)，CSS/JS 内联；带模拟数据模式（`file://` 自动启用，或 `?mock=1`），可切换断线、保存失败、深浅色和大字号。
-- 预览入口：[web-ui-preview.html](web-ui-preview.html)。模拟数据覆盖首页、设置、网络、设备四个标签，以及骨架屏、断线和保存失败。
+- 预览入口：[web-ui-preview.html](../../simulator/web-ui-preview.html)。模拟数据覆盖首页、设置、网络、设备四个标签，以及骨架屏、断线和保存失败。
 - 构建：`main/web/gzip_page.py` 在 CMake 配置阶段生成 `main/web/index.html.gz`，`EMBED_FILES "web/index.html.gz"` 嵌入；`rootHandler` 返回 `Content-Encoding: gzip`。生成文件已加入 `.gitignore`。
 - 实测大小：原始 90,440 字节，gzip 21,641 字节（约 4.2:1）。原方案估计 25 KB / 8 KB 偏乐观；页面源码可读性优先，服务端实际传输约 19 KB。
 - token：首屏并行请求 `/state` 取得 token；`POST` 遇到 403 时重新获取并重试一次。

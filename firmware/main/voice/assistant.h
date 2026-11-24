@@ -28,6 +28,12 @@ struct ConfigurationInfo {
 ConfigurationInfo configuration();
 bool begin(bool enabled, uint8_t protocol);
 const char *prepareProtocol(uint8_t protocol);
+// Rebuilds the transport after the gateway config changes. Must only be called
+// from the main task. Returns a Chinese error message, or nullptr on success.
+const char *applyGateway(const char *http, const char *ws, const char *token);
+// Erases the stored gateway config, falls back to the compile-time values and
+// rebuilds the transport. Main task only; returns a Chinese error or nullptr.
+const char *clearGateway();
 enum class SwitchState { Pending, Ready, Failed };
 SwitchState protocolState();
 void finishProtocol(bool commit);

@@ -47,7 +47,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="从构建产物生成 OTA manifest.json")
     parser.add_argument("image", type=Path, help="构建产物，例如 build/DevKitC-Portable.bin")
     parser.add_argument("--name", help="版本化镜像文件名，默认 <project>-<version>.bin")
-    parser.add_argument("--board", default="portable", help="设备型号，默认 portable")
+    parser.add_argument("--board", default="portable",
+                        help="设备型号，须与 board_config.h 的 BoardInfo::ID 一致，默认 portable")
     parser.add_argument("--project", default="DevKitC-Portable", help="工程名，默认 DevKitC-Portable")
     parser.add_argument("--max-size", type=int, default=0x800000, help="镜像大小上限，默认 8 MiB")
     parser.add_argument("--output", type=Path, help="写入文件；省略时打印到标准输出")

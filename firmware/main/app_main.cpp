@@ -6,10 +6,13 @@
 #include "devices/sht41.h"
 #include "display/screen.h"
 #include "network/network.h"
+#include "network/dns_config.h"
 #include "network/ota.h"
+#include "devices/sensor_calibration.h"
 #include "audio/speaker.h"
 #include "audio/microphone.h"
 #include "voice/assistant.h"
+#include "voice/gateway_config.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -31,6 +34,8 @@ extern "C" void app_main() {
   }
   startup.nvs = error == ESP_OK;
   if (!startup.nvs) ESP_LOGE(LogTags::Boot, "NVS initialization failed: %s", esp_err_to_name(error));
+  DnsConfig::load();
+  SensorCalibration::load();
   // Seed the system clock before the first UI frame; NTP remains authoritative
   // once the network is up.
   startup.rtc = ClockService::restoreFromRtc();
@@ -46,6 +51,7 @@ extern "C" void app_main() {
   if (!startup.speaker) ESP_LOGE(LogTags::Speaker, "Initialization failed");
   if (!startup.microphone) ESP_LOGE(LogTags::Microphone, "Initialization failed");
   if (!OtaUpdater::begin()) ESP_LOGE(LogTags::Boot, "Firmware update initialization failed");
+  GatewayConfig::load();
   startup.voice = VoiceAssistant::begin(AppController::voiceEnabled(), AppController::gatewayProtocol());
   Logging::startupSummary(startup);
   if (!ConsoleConfig::begin()) ESP_LOGW(LogTags::Boot, "USB configuration console unavailable");

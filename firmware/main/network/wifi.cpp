@@ -15,15 +15,6 @@
 
 namespace {
 constexpr uint8_t kSavedLimit = 6;
-constexpr bool setupPasswordValid() {
-  const size_t length = sizeof(WifiConfig::SETUP_AP_PASSWORD) - 1;
-  if (!length) return true;
-  if (length < 8 || length > 63) return false;
-  for (size_t i = 0; i < length; ++i)
-    if (WifiConfig::SETUP_AP_PASSWORD[i] < 32 || WifiConfig::SETUP_AP_PASSWORD[i] > 126) return false;
-  return true;
-}
-static_assert(setupPasswordValid(), "SETUP_AP_PASSWORD must be empty or 8-63 printable ASCII characters");
 using Provisioning::Credential;
 struct Database { uint32_t version; uint8_t count; Credential items[kSavedLimit]; };
 using Provisioning::AccessPoint;
@@ -106,7 +97,6 @@ void startSetup() {
   if (!apInterface) { say("HOTSPOT INIT FAILED"); return; }
   snprintf(apAddress, sizeof(apAddress), "%s", defaultApAddress);
   char savedPassword[64] = {};
-  snprintf(savedPassword, sizeof(savedPassword), "%s", WifiConfig::SETUP_AP_PASSWORD);
   nvs_handle_t settings;
   if (nvs_open("portable-ap", NVS_READONLY, &settings) == ESP_OK) {
     char saved[80] = {};

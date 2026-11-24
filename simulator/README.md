@@ -27,3 +27,7 @@ cmake --build build --config Release --parallel
 用 `tft_sim --unconfigured` 模拟未保存 Wi-Fi 的设备，开机检查后自动显示连接页。
 
 用 `tft_sim --screenshots build/screenshots` 导出所有页面和对话阶段的原始 240 × 240 BMP 截图。此模式无需打开窗口。
+
+## 手机管理页预览
+
+[web-ui-preview.html](web-ui-preview.html) 会用模拟数据打开[固件管理页](../firmware/main/web/index.html?mock=1)，不需要连接设备；直接打开该文件即可自动跳转。断线、保存失败、深浅色、大字号等参数可在页面底部工具栏或 URL 参数里切换，完整清单见预览页。

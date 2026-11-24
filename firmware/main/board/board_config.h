@@ -1,6 +1,12 @@
 #pragma once
 #include <stdint.h>
 
+// 板型标识，用于 OTA 清单的 board 校验；须与 tools/make_manifest.py 的 --board 一致。
+// 这是硬件属性，不通过网页修改。
+namespace BoardInfo {
+constexpr char ID[] = "portable";
+}
+
 // ==================== 硬件接线 ====================
 // 所有编号均为 GPIO 编号。屏幕 SDA/SCL 是 SPI，传感器 SDA/SCL 是 I2C。
 namespace BoardPins {

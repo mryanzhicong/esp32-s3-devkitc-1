@@ -17,6 +17,9 @@ struct OtaStatus {
   char badVersion[32] = "";    // version skipped after it was rolled back
   char lastCheck[16] = "";     // local time of the last finished check
   char result[64] = "";        // human readable outcome of the last check or install
+  char url[192] = "";          // current manifest URL (echoed, not a secret)
+  bool userSet = false;        // download username is stored
+  bool passwordSet = false;    // download password is stored
 };
 
 struct OtaReleaseNotes {
@@ -49,4 +52,8 @@ void setSchedule(bool autoInstall, uint32_t checkIntervalMs);
 bool saveCredentials(const char *username, const char *password);
 bool clearCredentials();
 bool credentialsConfigured();
+
+// Persists the manifest URL and, when username/password are both non-empty, the
+// download credentials. Empty credentials keep the stored ones.
+bool saveConfig(const char *url, const char *username, const char *password);
 }

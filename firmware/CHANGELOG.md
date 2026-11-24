@@ -2,6 +2,13 @@
 
 ```spec
 %changelog
+* Tue Nov 24 2026 DevKitC-Portable - 1.2.0
+- 手机端可调 SHT41 温湿度补偿，步进 0.1，默认 0，保存后下次采样生效。
+- 手机端可配置 AI 网关的 HTTPS/WSS 地址和 Token，空闲时重连。
+- 网络页可设置首选和备用 DNS，关闭后恢复 DHCP 分配。
+- 手机端可配置 OTA 地址和账号。关闭自动更新后，手动升级仍会拉取清单确认。
+- 仅写在 config.h 的配置需在网页重填。升级后 10 分钟内补齐缺失的 OTA 地址和账号。
+
 * Sat Nov 21 2026 DevKitC-Portable - 1.1.3
 - SHT41 湿度补偿下调 3 个百分点，由 +7 调整为 +4。
 

@@ -12,6 +12,28 @@
 
 两种接口使用 [pipeline.py](gateway/pipeline.py) 中同一套流式管线逻辑：LLM 增量输出按句切分后送入 TTS，PCM 经有界缓存输出。HTTP 模式把 PCM 收集完后封装为 WAV 返回，WS 模式边生成边下发。设备侧协议为 v1；WS 还支持可选的 v2 协商（见下文「WS v2」）。
 
+## API 地址速查
+
+网关只提供下面几个路径，域名和端口由部署决定。生产环境通常由 Apache 反向代理提供 HTTPS/WSS，示例见 [deploy/apache.conf.example](deploy/apache.conf.example)；本机调试默认是 `127.0.0.1:8766`。
+
+| 用途 | 方法 | 地址 | 认证 |
+| --- | --- | --- | --- |
+| 健康检查 | `GET` | `https://voice.example.com/health` | 无 |
+| 文字一轮 | `POST` | `https://voice.example.com/v1/text-turn` | `X-Device-Token` |
+| 语音一轮（WAV） | `POST` | `https://voice.example.com/v1/turn` | `X-Device-Token` |
+| 语音流式 | `WS` | `wss://voice.example.com/ws/v1/turn` | `X-Device-Token` |
+
+本机调试把域名换成 `127.0.0.1:8766`，协议相应改为 `http://` / `ws://`。`server.mode` 决定启用的接口：`http` 只有 HTTP 接口，`ws` 只有 WebSocket 接口，`both` 两种都有；`/health` 始终存在。
+
+固件/网页端填写：
+
+| 设置项 | 值 |
+| --- | --- |
+| 设置 → AI 网关 → HTTPS 地址 | `https://voice.example.com/v1/turn` |
+| 设置 → AI 网关 → WSS 地址 | `wss://voice.example.com/ws/v1/turn` |
+| 设置 → AI 网关 → 设备 Token | `config.json` 里的 `server.device_token` |
+
+
 ## 运行架构
 
 ![voice-gateway 运行架构](docs/architecture/voice-gateway-runtime.png)

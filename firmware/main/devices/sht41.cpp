@@ -2,12 +2,11 @@
 #include "diagnostics/logging.h"
 #include "core/config.h"
 #include "devices/i2c_bus.h"
+#include "devices/sensor_calibration.h"
 #include "driver/i2c_master.h"
 #include "core/helpers.h"
 
 namespace {
-constexpr float kTemperatureOffsetC = -3.5f;
-constexpr float kHumidityOffsetPercent = 4.0f;
 i2c_master_dev_handle_t sht41 = nullptr;
 IndoorReading latest;
 uint32_t lastRead = 0 - AppSettings::SENSOR_READ_MS;
@@ -68,8 +67,10 @@ void Sensors::update(uint32_t now) {
   const uint16_t h = (uint16_t(data[3]) << 8) | data[4];
   const float rawTemperature = -45.0f + 175.0f * t / 65535.0f;
   const float rawHumidity = clamp_value(-6.0f + 125.0f * h / 65535.0f, 0.0f, 100.0f);
-  latest.temperature = rawTemperature + kTemperatureOffsetC;
-  latest.humidity = clamp_value(rawHumidity + kHumidityOffsetPercent, 0.0f, 100.0f);
+  latest.temperature =
+      rawTemperature + SensorCalibration::temperatureTenths() / 10.0f;
+  latest.humidity = clamp_value(
+      rawHumidity + SensorCalibration::humidityTenths() / 10.0f, 0.0f, 100.0f);
   latest.connected = latest.valid = true;
   reportStatus();
 }

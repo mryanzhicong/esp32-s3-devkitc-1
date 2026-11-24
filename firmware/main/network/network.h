@@ -23,10 +23,17 @@ struct ClockReading {
   char lastRtc[20] = "";
 };
 namespace NetworkServices {
+enum class DnsApplyResult : uint8_t {
+  Applied,   // the new servers are active now
+  Pending,   // saved; applied on the next Wi-Fi connection
+  Failed,    // the interface rejected the servers
+};
 bool begin();
 bool available();
 bool connected();
 void update(uint32_t now);
 WifiStatus wifi();
 ClockReading clock();
+// Re-applies the saved custom-DNS settings (or restores the DHCP servers).
+DnsApplyResult applyDnsSettings();
 }

@@ -175,6 +175,8 @@ main{
 .row.no-line{border-top:0}
 .clock-detail{display:grid;grid-template-columns:6em minmax(0,1fr);gap:4px 8px;margin:0;padding:0 0 12px 20px;color:var(--muted);font-size:.82rem}
 .clock-detail dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.range-row.calibration-slider{grid-template-columns:4.6em minmax(0,1fr) 0 6.5em}
+#calTempVal,#calHumidityVal{white-space:nowrap}
 .range-row{
   display:grid;
   grid-template-columns:4.6em minmax(0,1fr) 3.2em 1.2em;
@@ -381,6 +383,8 @@ input[type=range]:disabled{opacity:.45;cursor:not-allowed}
 .btn.ghost{background:transparent}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .btn.block{width:100%;margin-top:12px}
+.button-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.button-row .btn{white-space:nowrap;padding:8px 6px;font-size:.82rem}
 .btn .icon{width:18px;height:18px}
 .spin{
   display:inline-block;
@@ -419,6 +423,12 @@ input[type=range]:disabled{opacity:.45;cursor:not-allowed}
 .net-panel{display:grid;gap:8px;padding:4px 2px 12px}
 .net-panel .input{font-size:1rem}
 .net-empty{padding:16px 2px;color:var(--muted);font-size:.9rem}
+.net-more{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;padding:8px 2px;border:0;border-bottom:1px solid var(--line);background:transparent;font:inherit;cursor:pointer}
+.net-more-pill{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:var(--field);color:var(--primary);font-size:.82rem}
+.net-more .icon{width:15px;height:15px;color:var(--muted);transform:rotate(90deg);transition:transform .18s}
+.net-more[aria-expanded="true"] .icon{transform:rotate(-90deg)}
+.net-more:hover .net-more-pill{border-color:var(--primary)}
+.net-more:disabled{opacity:.45;cursor:not-allowed}
 .icon-wrap{display:flex;align-items:center;justify-content:center;color:var(--primary)}
 .sig{display:flex;align-items:flex-end;gap:2px;height:18px}
 .sig i{display:block;width:4px;border-radius:1px;background:var(--line)}
@@ -451,7 +461,7 @@ input[type=range]:disabled{opacity:.45;cursor:not-allowed}
 .part-name{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.82rem;overflow-wrap:anywhere}
 .part-type{color:var(--muted);text-align:right}
 .part-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin-top:4px;font-size:.7rem;color:var(--muted)}
-.part-stats > span:nth-child(2){text-align:center}
+.part-stats > span:nth-child(2){justify-self:center;width:7.2em;text-align:left}
 .part-stats > span:last-child{text-align:right}
 .part-size{white-space:nowrap;color:var(--text)}
 .bar{height:8px;border-radius:4px;background:var(--track);overflow:hidden;flex:1;min-width:60px}
@@ -586,6 +596,7 @@ details[open] summary .icon{transform:rotate(90deg)}
 .view:not([data-loaded]) .real{display:none}
 .view[data-loaded] .skeleton{display:none}
 #lightCard.dim .swatches,#lightCard.dim .range-row,#lightCard.dim .switch-field{opacity:.55}
+#otaIntervalField.dim{opacity:.55}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{
     animation-duration:.001ms!important;
@@ -707,6 +718,12 @@ details[open] summary .icon{transform:rotate(90deg)}
           <output class="out" id="screenBrightnessVal" for="screenBrightness">—</output>
           <span class="save-fb" data-fb="screenBrightness"></span>
         </div>
+        <div class="range-row slider-field">
+          <label class="label" for="homeLightBrightness">RGB 亮度</label>
+          <input id="homeLightBrightness" type="range" min="0" max="100" step="1" value="0" data-key="lightBrightness" aria-label="RGB 亮度">
+          <output class="out" id="homeLightBrightnessVal" for="homeLightBrightness">—</output>
+          <span class="save-fb" data-fb="lightBrightness"></span>
+        </div>
       </section>
     </div>
   </section>
@@ -719,30 +736,6 @@ details[open] summary .icon{transform:rotate(90deg)}
       <div class="card"><div class="sk w25"></div><div class="sk w60"></div></div>
     </div>
     <div class="real">
-      <section class="card">
-        <div class="card-head">
-          <h2><label for="autoUpdate">自动更新</label></h2>
-          <div class="head-actions">
-            <span class="save-fb" data-fb="autoUpdate"></span>
-            <label class="switch"><input id="autoUpdate" type="checkbox" role="switch" data-key="autoUpdate" aria-label="自动更新"><span class="track"></span></label>
-          </div>
-        </div>
-        <div class="field">
-          <div class="field-head"><span class="field-label">检查间隔</span><span class="save-fb" data-fb="otaCheckInterval"></span></div>
-          <div class="chips" id="otaIntervalChips" role="group" aria-label="检查间隔"></div>
-        </div>
-      </section>
-      <section class="card">
-        <h2>AI 网关</h2>
-        <div class="field">
-          <div class="field-head"><span class="field-label">AI 网关协议</span><span class="save-fb" data-fb="gatewayProtocol"></span></div>
-          <div class="seg" role="radiogroup" aria-label="AI 网关协议">
-            <label><input type="radio" name="gateway" value="0" data-key="gatewayProtocol"><span>HTTP</span></label>
-            <label><input type="radio" name="gateway" value="1" data-key="gatewayProtocol"><span>WebSocket</span></label>
-          </div>
-          <p class="hint">HTTP 模式使用 HTTPS 地址，WebSocket 模式使用 WSS 地址。</p>
-        </div>
-      </section>
       <section class="card">
         <h2>屏幕显示</h2>
         <div class="field">
@@ -783,6 +776,97 @@ details[open] summary .icon{transform:rotate(90deg)}
           </div>
         </div>
       </section>
+      <section class="card">
+        <div class="card-head">
+          <h2>AI 网关</h2>
+          <div class="head-actions">
+            <span class="muted small">AI 语音</span>
+            <span class="save-fb" data-fb="voice"></span>
+            <label class="switch"><input id="voiceToggle" type="checkbox" role="switch" data-key="voice" aria-label="AI 语音"><span class="track"></span></label>
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-head"><span class="field-label">AI 网关协议（切换后立即连接）</span><span class="save-fb" data-fb="gatewayProtocol"></span></div>
+          <div class="seg" role="radiogroup" aria-label="AI 网关协议">
+            <label><input type="radio" name="gateway" value="0" data-key="gatewayProtocol"><span>HTTP</span></label>
+            <label><input type="radio" name="gateway" value="1" data-key="gatewayProtocol"><span>WebSocket</span></label>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="gatewayHttp">HTTPS 地址</label>
+          <input id="gatewayHttp" class="input" type="url" inputmode="url" autocomplete="off" placeholder="https://" data-write>
+        </div>
+        <div class="field">
+          <label class="field-label" for="gatewayWs">WSS 地址</label>
+          <input id="gatewayWs" class="input" type="url" inputmode="url" autocomplete="off" placeholder="wss://" data-write>
+        </div>
+        <div class="field">
+          <label class="field-label" for="gatewayToken">设备 Token</label>
+          <div class="input-wrap">
+            <input id="gatewayToken" class="input" type="password" autocomplete="off" data-write>
+            <button id="gatewayTokenToggle" class="btn ghost" type="button" aria-label="显示密码">
+              <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div class="button-row">
+          <button id="gatewayClear" class="btn ghost" type="button" data-write>清除地址与 Token</button>
+          <button id="gatewaySave" class="btn primary" type="button" data-write>保存地址与 Token</button>
+        </div>
+        <p class="error-text" id="gatewayError" role="status"></p>
+      </section>
+      <section class="card">
+        <h2>温湿度补偿</h2>
+        <div class="range-row slider-field calibration-slider">
+          <label class="label" for="calTemp">温度</label>
+          <input id="calTemp" type="range" min="-100" max="100" step="1" value="0" aria-label="温度补偿" data-write>
+          <output class="out" id="calTempVal" for="calTemp">—</output>
+        </div>
+        <div class="range-row slider-field calibration-slider">
+          <label class="label" for="calHumidity">湿度</label>
+          <input id="calHumidity" type="range" min="-200" max="200" step="1" value="0" aria-label="湿度补偿" data-write>
+          <output class="out" id="calHumidityVal" for="calHumidity">—</output>
+        </div>
+        <button id="calSave" class="btn primary block" type="button" data-write>保存补偿</button>
+        <p class="error-text" id="calError" role="status"></p>
+        <p class="hint">补偿作用于屏幕和网页显示的温湿度，保存后下一次采样生效。</p>
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <h2>固件更新</h2>
+          <div class="head-actions">
+            <span class="muted small">自动更新</span>
+            <span class="save-fb" data-fb="autoUpdate"></span>
+            <label class="switch"><input id="autoUpdate" type="checkbox" role="switch" data-key="autoUpdate" aria-label="自动更新"><span class="track"></span></label>
+          </div>
+        </div>
+        <div class="field" id="otaIntervalField">
+          <div class="field-head"><span class="field-label">检查间隔</span><span class="save-fb" data-fb="otaCheckInterval"></span></div>
+          <div class="chips" id="otaIntervalChips" role="group" aria-label="检查间隔"></div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="otaUrl">OTA 服务器地址</label>
+          <input id="otaUrl" class="input" type="url" inputmode="url" autocomplete="off" placeholder="https://…/manifest.json" data-write>
+        </div>
+        <div class="field">
+          <label class="field-label" for="otaUser">下载账号</label>
+          <input id="otaUser" class="input" autocomplete="off" data-write>
+        </div>
+        <div class="field">
+          <label class="field-label" for="otaPassword">下载密码</label>
+          <div class="input-wrap">
+            <input id="otaPassword" class="input" type="password" autocomplete="new-password" data-write>
+            <button id="otaPasswordToggle" class="btn ghost" type="button" aria-label="显示密码">
+              <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div class="button-row">
+          <button id="otaClear" class="btn ghost" type="button" data-write>清除下载账号</button>
+          <button id="otaSave" class="btn primary" type="button" data-write>保存地址与账号</button>
+        </div>
+        <p class="error-text" id="otaConfigError" role="status"></p>
+      </section>
     </div>
   </section>
 
@@ -802,6 +886,25 @@ details[open] summary .icon{transform:rotate(90deg)}
         </div>
         <p class="status" id="wifiStatus" aria-live="polite"><span class="dot muted" id="wifiDot"></span><span id="wifiText">正在读取…</span></p>
         <div id="netList" class="net-list"></div>
+      </section>
+      <section class="card">
+        <div class="card-head">
+          <h2><label for="dnsEnabled">自定义 DNS</label></h2>
+          <div class="head-actions">
+            <label class="switch"><input id="dnsEnabled" type="checkbox" role="switch" data-write><span class="track"></span></label>
+          </div>
+        </div>
+        <p class="hint">关闭时使用路由器分配的 DNS；如果没有立即恢复，重连一次 Wi-Fi。</p>
+        <div class="field">
+          <label class="field-label" for="dnsPrimary">首选 DNS</label>
+          <input id="dnsPrimary" class="input" inputmode="decimal" maxlength="15" autocomplete="off" placeholder="114.114.114.114" data-write>
+        </div>
+        <div class="field">
+          <label class="field-label" for="dnsSecondary">备用 DNS</label>
+          <input id="dnsSecondary" class="input" inputmode="decimal" maxlength="15" autocomplete="off" placeholder="可留空" data-write>
+        </div>
+        <button id="dnsSave" class="btn primary block" type="button" data-write>保存 DNS 设置</button>
+        <p class="error-text" id="dnsError" role="status"></p>
       </section>
       <section class="card">
         <h2>设备热点</h2>
@@ -896,7 +999,7 @@ details[open] summary .icon{transform:rotate(90deg)}
         <div class="row"><span class="label">检查结果</span><span class="muted" id="otaResult">—</span></div>
         <p class="hint" id="otaCandidateRow" hidden>发现新版本 <strong id="otaCandidate"></strong></p>
         <p class="hint" id="otaBadRow" hidden>跳过已知问题版本 <strong id="otaBadVersion"></strong></p>
-        <p class="error-text" id="otaNotice" hidden>未配置 OTA 下载账号，请通过 USB 串口执行 ota_login 命令后重启。</p>
+        <p class="error-text" id="otaNotice" hidden>未配置 OTA 下载账号，请在设置页「OTA 服务器」填写。</p>
         <p class="error-text" id="otaFailed" role="status" hidden></p>
         <div class="metric" id="otaProgressWrap" hidden>
           <div class="metric-head"><span class="metric-label" id="otaStageText">—</span></div>
@@ -998,13 +1101,24 @@ details[open] summary .icon{transform:rotate(90deg)}
     connecting: false,
     hotspotSaving: false,
     expanded: null,
+    netExpanded: false,
     drafts: {},
     manualSsid: '',
     manualPassword: '',
     apMode: 'keep',
     apDirty: false,
     lastNetworksKey: '',
-    otaAction: ''
+    otaAction: '',
+    gatewayDirty: false,
+    otaUrlDirty: false,
+    gatewaySaving: false,
+    otaSaving: false,
+    gatewayClearing: false,
+    otaClearing: false,
+    dnsDirty: false,
+    dnsSaving: false,
+    calDirty: false,
+    calSaving: false
   };
 
   var mock = null;
@@ -1159,6 +1273,7 @@ details[open] summary .icon{transform:rotate(90deg)}
     renderNetworkStatus();
     renderNetworkList();
     renderHotspot();
+    renderDns(data);
     updateDisabled();
   }
   function applyControl(data, revision) {
@@ -1239,6 +1354,21 @@ details[open] summary .icon{transform:rotate(90deg)}
     if (scan) scan.disabled = state.offline || wifiOff || state.scanning || state.connecting;
     var apSave = el('apSave');
     if (apSave) apSave.disabled = state.offline || state.hotspotSaving;
+    var dnsSave = el('dnsSave');
+    if (dnsSave) dnsSave.disabled = state.offline || state.dnsSaving;
+    var calSave = el('calSave');
+    if (calSave) calSave.disabled = state.offline || state.calSaving;
+    ['calTemp', 'calHumidity'].forEach(function (id) {
+      el(id).disabled = state.offline || state.calSaving;
+    });
+    var gatewaySave = el('gatewaySave');
+    if (gatewaySave) gatewaySave.disabled = state.offline || state.gatewaySaving || state.gatewayClearing;
+    var gatewayClear = el('gatewayClear');
+    if (gatewayClear) gatewayClear.disabled = state.offline || state.gatewaySaving || state.gatewayClearing;
+    var otaSave = el('otaSave');
+    if (otaSave) otaSave.disabled = state.offline || ota.busy || state.otaSaving || state.otaClearing;
+    var otaClear = el('otaClear');
+    if (otaClear) otaClear.disabled = state.offline || ota.busy || state.otaSaving || state.otaClearing;
     $$('[data-connect]').forEach(function (node) {
       node.disabled = state.offline || wifiOff || state.connecting || state.scanning;
     });
@@ -1370,6 +1500,7 @@ details[open] summary .icon{transform:rotate(90deg)}
     voiceState.title = voiceState.textContent;
     setRange('homeVolume', state.settings.volume, state.limits.volume || 100);
     setRange('screenBrightness', state.settings.screenBrightness, state.limits.screenBrightness || 100);
+    setRange('homeLightBrightness', state.settings.lightBrightness, state.limits.lightBrightness || 100);
     setQuick('v-ai', state.settings.voice);
     setQuick('v-sound', !state.settings.sound);
     setQuick('v-light', state.settings.light);
@@ -1380,9 +1511,12 @@ details[open] summary .icon{transform:rotate(90deg)}
   function renderSettings() {
     var values = state.settings || {};
     setSwitch('autoUpdate', values.autoUpdate === undefined ? 1 : values.autoUpdate);
+    var autoOn = values.autoUpdate === undefined || Number(values.autoUpdate) !== 0;
+    el('otaIntervalField').classList.toggle('dim', !autoOn);
     setRange('brightness', values.lightBrightness, state.limits.lightBrightness || 100);
     setSwitch('light', values.light);
     setSwitch('lightFollowsVoice', values.lightFollowsVoice);
+    setSwitch('voiceToggle', values.voice);
     setRadio('gateway', values.gatewayProtocol);
     setRadio('rotate', values.rotate);
     setChips('backlightChips', 'backlight', values.backlight);
@@ -1390,7 +1524,20 @@ details[open] summary .icon{transform:rotate(90deg)}
       values.otaCheckInterval === undefined ? 1 : values.otaCheckInterval);
     setColors(values.lightColor);
     if (!state.pending.has('light')) el('lightCard').classList.toggle('dim', !Number(values.light));
+    renderGatewaySettings();
+    renderCalibration();
     updateDisabled();
+  }
+  function renderGatewaySettings() {
+    var data = state.control || {};
+    var http = typeof data.gatewayHttp === 'string' ? data.gatewayHttp : '';
+    var ws = typeof data.gatewayWs === 'string' ? data.gatewayWs : '';
+    var tokenSet = data.gatewayTokenSet === true;
+    var httpInput = el('gatewayHttp');
+    if (!state.gatewayDirty && document.activeElement !== httpInput) httpInput.value = http;
+    var wsInput = el('gatewayWs');
+    if (!state.gatewayDirty && document.activeElement !== wsInput) wsInput.value = ws;
+    el('gatewayToken').placeholder = tokenSet ? '已保存，留空保持不变' : '';
   }
 
   function renderPartitions(partitions) {
@@ -1562,6 +1709,18 @@ details[open] summary .icon{transform:rotate(90deg)}
     var install = el('otaInstallBtn');
     install.hidden = !ota.candidate || ota.busy;
     install.textContent = state.otaAction === 'otaInstall' ? '安装中…' : '安装新版本';
+    renderOtaConfig(data);
+  }
+  function renderOtaConfig(data) {
+    data = data || state.control || {};
+    var raw = data.ota && typeof data.ota === 'object' ? data.ota : {};
+    var url = typeof raw.url === 'string' ? raw.url : '';
+    var userSet = raw.userSet === true;
+    var passwordSet = raw.passwordSet === true;
+    var urlInput = el('otaUrl');
+    if (!state.otaUrlDirty && document.activeElement !== urlInput) urlInput.value = url;
+    el('otaUser').placeholder = userSet ? '已保存，留空保持不变' : '';
+    el('otaPassword').placeholder = passwordSet ? '已保存，留空保持不变' : '';
   }
 
   function renderReleaseNotes(prefix, date, text) {
@@ -1635,6 +1794,18 @@ details[open] summary .icon{transform:rotate(90deg)}
         !rows.some(function (item) { return item.ssid === state.expanded; })) {
       state.expanded = null;
     }
+    var limit = 4;
+    var extra = Math.max(0, rows.length - limit);
+    if (!extra) state.netExpanded = false;
+    var visible = state.netExpanded ? rows : rows.slice(0, limit);
+    if (!state.netExpanded && extra > 0 && connectedSsid &&
+        !visible.some(function (item) { return item.ssid === connectedSsid; })) {
+      var connectedRow = rows.find(function (item) { return item.ssid === connectedSsid; });
+      if (connectedRow) {
+        visible = visible.slice(0, limit - 1);
+        visible.push(connectedRow);
+      }
+    }
     var host = el('netList');
     var active = document.activeElement;
     var focusId = active && host.contains(active) ? active.dataset.focusId : null;
@@ -1645,9 +1816,25 @@ details[open] summary .icon{transform:rotate(90deg)}
       empty.textContent = '未发现网络，点击右上角扫描。';
       host.appendChild(empty);
     }
-    rows.forEach(function (network) {
+    visible.forEach(function (network) {
       host.appendChild(networkItem(network.ssid, network.rssi, saved.indexOf(network.ssid) >= 0, network.ssid === connectedSsid));
     });
+    if (extra > 0) {
+      var more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'net-more';
+      more.setAttribute('aria-expanded', String(state.netExpanded));
+      more.innerHTML = '<span class="net-more-pill"><span class="net-more-text"></span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></span>';
+      more.querySelector('.net-more-text').textContent =
+        state.netExpanded ? '收起网络列表' : '展开其余 ' + extra + ' 个网络';
+      more.addEventListener('click', function () {
+        state.netExpanded = !state.netExpanded;
+        renderNetworkList(true);
+        var next = el('netList').querySelector('.net-more');
+        if (next) next.focus();
+      });
+      host.appendChild(more);
+    }
     host.appendChild(manualItem());
     updateDisabled();
     if (focusId) {
@@ -1817,6 +2004,34 @@ details[open] summary .icon{transform:rotate(90deg)}
     if (state.address && !state.apDirty && document.activeElement !== input) input.value = state.address;
     setApMode(state.apMode);
   }
+  function renderDns(data) {
+    if (!data) return;
+    if (!state.dnsDirty) {
+      el('dnsEnabled').checked = data.dnsEnabled === true;
+      el('dnsPrimary').value = typeof data.dnsPrimary === 'string' ? data.dnsPrimary : '';
+      el('dnsSecondary').value = typeof data.dnsSecondary === 'string' ? data.dnsSecondary : '';
+    }
+  }
+  function calibrationText(value, unit) {
+    var amount = Number(value) / 10;
+    return (amount >= 0 ? '+' : '') + amount.toFixed(1) + ' ' + unit;
+  }
+  function updateCalibrationOutputs() {
+    el('calTempVal').textContent = calibrationText(el('calTemp').value, '°C');
+    el('calHumidityVal').textContent = calibrationText(el('calHumidity').value, '%');
+  }
+  function renderCalibration() {
+    var data = state.control || {};
+    var temperature = Number.isInteger(data.calTempTenths) ? data.calTempTenths : 0;
+    var humidity = Number.isInteger(data.calHumidityTenths) ? data.calHumidityTenths : 0;
+    if (!state.calDirty) {
+      el('calTemp').value = String(temperature);
+      el('calHumidity').value = String(humidity);
+    }
+    paintRange(el('calTemp'));
+    paintRange(el('calHumidity'));
+    updateCalibrationOutputs();
+  }
   function setApMode(mode) {
     state.apMode = mode;
     var radio = document.querySelector('input[name="apmode"][value="' + mode + '"]');
@@ -1874,7 +2089,7 @@ details[open] summary .icon{transform:rotate(90deg)}
       }
       if (data && data.completion && Number(data.completion.id) === Number(id)) {
         if (!data.completion.ok) throw new Error(data.completion.error || '保存失败');
-        return;
+        return data.completion;
       }
       await sleep(150);
     }
@@ -1934,7 +2149,7 @@ details[open] summary .icon{transform:rotate(90deg)}
       return;
     }
     if (!ota.configured) {
-      toast('未配置 OTA 下载账号，请先通过 USB 串口执行 ota_login', 'error');
+      toast('未配置 OTA 下载账号，请在设置页保存 OTA 设置', 'error');
       return;
     }
     if (!otaOnline()) {
@@ -1999,6 +2214,7 @@ details[open] summary .icon{transform:rotate(90deg)}
       toast(error.message || '扫描失败');
     } finally {
       state.scanning = false;
+      state.netExpanded = false;
       state.lastNetworksKey = '';
       renderNetworkStatus();
       renderNetworkList(true);
@@ -2072,6 +2288,82 @@ details[open] summary .icon{transform:rotate(90deg)}
     throw new Error('等待设备响应超时');
   }
 
+  function validDns(value) {
+    var parts = value.split('.');
+    if (parts.length !== 4) return false;
+    for (var i = 0; i < 4; i += 1)
+      if (!/^\d{1,3}$/.test(parts[i]) || Number(parts[i]) > 255) return false;
+    return value !== '0.0.0.0';
+  }
+  async function saveDns() {
+    if (state.offline || state.dnsSaving) return;
+    var enabled = el('dnsEnabled').checked;
+    var primary = el('dnsPrimary').value.trim();
+    var secondary = el('dnsSecondary').value.trim();
+    el('dnsError').textContent = '';
+    if (enabled && !validDns(primary)) {
+      el('dnsError').textContent = '启用自定义 DNS 时需填写有效的首选 DNS';
+      return;
+    }
+    if (primary && !validDns(primary)) {
+      el('dnsError').textContent = '首选 DNS 需为空或有效的 IPv4 地址';
+      return;
+    }
+    if (secondary && !validDns(secondary)) {
+      el('dnsError').textContent = '备用 DNS 需为空或有效的 IPv4 地址';
+      return;
+    }
+    state.dnsSaving = true;
+    var button = el('dnsSave');
+    var original = button.textContent;
+    button.textContent = '保存中…';
+    updateDisabled();
+    try {
+      var response = await post('/control', { action: 'saveDns', enabled: enabled, primary: primary, secondary: secondary });
+      if (!response || !response.id) throw new Error('设备未接受设置');
+      var completion = await waitCompletion(response.id);
+      state.dnsDirty = false;
+      toast(completion && completion.notice ? completion.notice : 'DNS 设置已保存');
+      refresh(true);
+    } catch (error) {
+      el('dnsError').textContent = error.message || '保存失败';
+    } finally {
+      state.dnsSaving = false;
+      button.textContent = original;
+      updateDisabled();
+    }
+  }
+  async function saveCalibration() {
+    if (state.offline || state.calSaving) return;
+    el('calError').textContent = '';
+    var payload = {
+      action: 'saveCalibration',
+      temperature: Number(el('calTemp').value),
+      humidity: Number(el('calHumidity').value)
+    };
+    state.calSaving = true;
+    var button = el('calSave');
+    var original = button.textContent;
+    button.textContent = '保存中…';
+    updateDisabled();
+    try {
+      var response = await post('/control', payload);
+      if (!response || !response.id) throw new Error('设备未接受设置');
+      await waitCompletion(response.id);
+      state.calDirty = false;
+      if (!state.control) state.control = {};
+      state.control.calTempTenths = payload.temperature;
+      state.control.calHumidityTenths = payload.humidity;
+      toast('温湿度补偿已保存');
+      refresh(true);
+    } catch (error) {
+      el('calError').textContent = error.message || '保存失败';
+    } finally {
+      state.calSaving = false;
+      button.textContent = original;
+      updateDisabled();
+    }
+  }
   async function saveHotspot() {
     if (state.offline || state.hotspotSaving) return;
     var address = el('apAddress').value.trim();
@@ -2124,6 +2416,204 @@ details[open] summary .icon{transform:rotate(90deg)}
     }
   }
 
+  function toggleGatewayToken() {
+    var input = el('gatewayToken');
+    var showing = input.type === 'text';
+    input.type = showing ? 'password' : 'text';
+    el('gatewayTokenToggle').setAttribute('aria-label', showing ? '显示密码' : '隐藏密码');
+  }
+  function toggleOtaPassword() {
+    var input = el('otaPassword');
+    var showing = input.type === 'text';
+    input.type = showing ? 'password' : 'text';
+    el('otaPasswordToggle').setAttribute('aria-label', showing ? '显示密码' : '隐藏密码');
+  }
+  function printableAscii(value) {
+    for (var i = 0; i < value.length; i += 1) {
+      var code = value.charCodeAt(i);
+      if (code < 32 || code > 126) return false;
+    }
+    return true;
+  }
+  async function saveGateway() {
+    if (state.offline || state.gatewaySaving) return;
+    var http = el('gatewayHttp').value.trim();
+    var ws = el('gatewayWs').value.trim();
+    var token = el('gatewayToken').value;
+    el('gatewayError').textContent = '';
+    if (http && !/^https:\/\/.+/.test(http)) {
+      el('gatewayError').textContent = 'HTTPS 地址需以 https:// 开头';
+      return;
+    }
+    if (ws && !/^wss:\/\/.+/.test(ws)) {
+      el('gatewayError').textContent = 'WSS 地址需以 wss:// 开头';
+      return;
+    }
+    if (bytesLength(http) > 255 || bytesLength(ws) > 255) {
+      el('gatewayError').textContent = '地址不能超过 255 字节';
+      return;
+    }
+    if (bytesLength(token) > 256) {
+      el('gatewayError').textContent = 'Token 不能超过 256 字节';
+      return;
+    }
+    if (!printableAscii(token)) {
+      el('gatewayError').textContent = 'Token 只能使用可见 ASCII 字符';
+      return;
+    }
+    if (/["\\]/.test(http) || /["\\]/.test(ws)) {
+      el('gatewayError').textContent = '地址不能包含引号或反斜杠';
+      return;
+    }
+    if (/["\\]/.test(token)) {
+      el('gatewayError').textContent = 'Token 不能包含引号或反斜杠';
+      return;
+    }
+    var payload = { action: 'saveGateway', http: http, ws: ws, token: token };
+    if (bytesLength(JSON.stringify(payload)) >= 1024) {
+      el('gatewayError').textContent = '地址与 Token 组合后的请求过长，请缩短';
+      return;
+    }
+    state.gatewaySaving = true;
+    var button = el('gatewaySave');
+    var original = button.textContent;
+    button.textContent = '保存中…';
+    updateDisabled();
+    try {
+      var response = await post('/control', payload);
+      if (!response || !response.id) throw new Error('设备未接受设置');
+      await waitCompletion(response.id);
+      state.gatewayDirty = false;
+      if (!state.control) state.control = {};
+      state.control.gatewayHttp = http;
+      state.control.gatewayWs = ws;
+      state.control.gatewayTokenSet = state.control.gatewayTokenSet === true || token.length > 0;
+      el('gatewayToken').value = '';
+      el('gatewayToken').placeholder = '已保存，留空保持不变';
+      toast('地址与 Token 已保存');
+      refresh(true);
+    } catch (error) {
+      el('gatewayError').textContent = error.message || '保存失败';
+    } finally {
+      state.gatewaySaving = false;
+      button.textContent = original;
+      updateDisabled();
+    }
+  }
+  async function saveOta() {
+    if (state.offline || state.otaSaving) return;
+    var url = el('otaUrl').value.trim();
+    var user = el('otaUser').value;
+    var password = el('otaPassword').value;
+    el('otaConfigError').textContent = '';
+    if (!/^https:\/\/.+/.test(url)) {
+      el('otaConfigError').textContent = 'OTA 地址需以 https:// 开头';
+      return;
+    }
+    if (bytesLength(url) > 191) {
+      el('otaConfigError').textContent = 'OTA 地址不能超过 191 字节';
+      return;
+    }
+    var userFilled = user.length > 0;
+    var passwordFilled = password.length > 0;
+    if (userFilled !== passwordFilled) {
+      el('otaConfigError').textContent = '账号与密码需同时填写或同时留空';
+      return;
+    }
+    if (userFilled && (bytesLength(user) > 63 || bytesLength(password) > 63)) {
+      el('otaConfigError').textContent = '账号和密码需为 1–63 字节';
+      return;
+    }
+    if (userFilled && (!printableAscii(user) || !printableAscii(password))) {
+      el('otaConfigError').textContent = '账号和密码只能使用可见 ASCII 字符';
+      return;
+    }
+    var payload = { action: 'saveOta', url: url, user: user, password: password };
+    if (bytesLength(JSON.stringify(payload)) >= 1024) {
+      el('otaConfigError').textContent = '请求内容过长，请缩短地址或账号';
+      return;
+    }
+    state.otaSaving = true;
+    var button = el('otaSave');
+    var original = button.textContent;
+    button.textContent = '保存中…';
+    updateDisabled();
+    try {
+      var response = await post('/control', payload);
+      if (!response || !response.id) throw new Error('设备未接受设置');
+      await waitCompletion(response.id);
+      state.otaUrlDirty = false;
+      if (!state.control) state.control = {};
+      if (!state.control.ota) state.control.ota = {};
+      state.control.ota.url = url;
+      if (userFilled) {
+        state.control.ota.userSet = true;
+        state.control.ota.passwordSet = true;
+      }
+      el('otaUser').value = '';
+      el('otaPassword').value = '';
+      toast('地址与账号已保存');
+      refresh(true);
+    } catch (error) {
+      el('otaConfigError').textContent = error.message || '保存失败';
+    } finally {
+      state.otaSaving = false;
+      button.textContent = original;
+      updateDisabled();
+    }
+  }
+
+  async function clearGateway() {
+    if (state.offline || state.gatewayClearing || state.gatewaySaving) return;
+    if (!window.confirm('清除已保存的网关地址与 Token？设备将回退到编译期配置。')) return;
+    state.gatewayClearing = true;
+    var button = el('gatewayClear');
+    var original = button.textContent;
+    button.textContent = '清除中…';
+    updateDisabled();
+    try {
+      var response = await post('/control', { action: 'clearGateway' });
+      if (!response || !response.id) throw new Error('设备未接受设置');
+      await waitCompletion(response.id);
+      state.gatewayDirty = false;
+      el('gatewayHttp').value = '';
+      el('gatewayWs').value = '';
+      el('gatewayToken').value = '';
+      toast('地址与 Token 已清除');
+      refresh(true);
+    } catch (error) {
+      el('gatewayError').textContent = error.message || '清除失败';
+    } finally {
+      state.gatewayClearing = false;
+      button.textContent = original;
+      updateDisabled();
+    }
+  }
+  async function clearOta() {
+    if (state.offline || state.otaClearing || state.otaSaving) return;
+    if (!window.confirm('清除已保存的 OTA 下载账号？OTA 地址会保留。')) return;
+    state.otaClearing = true;
+    var button = el('otaClear');
+    var original = button.textContent;
+    button.textContent = '清除中…';
+    updateDisabled();
+    try {
+      var response = await post('/control', { action: 'clearOta' });
+      if (!response || !response.id) throw new Error('设备未接受设置');
+      await waitCompletion(response.id);
+      el('otaUser').value = '';
+      el('otaPassword').value = '';
+      toast('下载账号已清除');
+      refresh(true);
+    } catch (error) {
+      el('otaConfigError').textContent = error.message || '清除失败';
+    } finally {
+      state.otaClearing = false;
+      button.textContent = original;
+      updateDisabled();
+    }
+  }
+
   function buildChips(id, key, labels) {
     var host = el(id);
     labels.forEach(function (label, index) {
@@ -2164,7 +2654,7 @@ details[open] summary .icon{transform:rotate(90deg)}
   }
 
   function bindUI() {
-    [['homeVolume', 'volume'], ['screenBrightness', 'screenBrightness'], ['brightness', 'lightBrightness']].forEach(function (pair) {
+    [['homeVolume', 'volume'], ['screenBrightness', 'screenBrightness'], ['homeLightBrightness', 'lightBrightness'], ['brightness', 'lightBrightness']].forEach(function (pair) {
       var input = el(pair[0]);
       input.addEventListener('input', function () {
         paintRange(input);
@@ -2176,7 +2666,7 @@ details[open] summary .icon{transform:rotate(90deg)}
       });
       paintRange(input);
     });
-    [['light', 'light'], ['lightFollowsVoice', 'lightFollowsVoice'], ['autoUpdate', 'autoUpdate']].forEach(function (pair) {
+    [['light', 'light'], ['lightFollowsVoice', 'lightFollowsVoice'], ['autoUpdate', 'autoUpdate'], ['voiceToggle', 'voice']].forEach(function (pair) {
       el(pair[0]).addEventListener('change', function () {
         var value = el(pair[0]).checked ? 1 : 0;
         syncSwitches(pair[1], value);
@@ -2211,6 +2701,27 @@ details[open] summary .icon{transform:rotate(90deg)}
     el('apAddress').addEventListener('input', function () { state.apDirty = true; });
     el('apKeyToggle').addEventListener('click', toggleApKey);
     el('apSave').addEventListener('click', saveHotspot);
+    el('dnsEnabled').addEventListener('change', function () { state.dnsDirty = true; });
+    el('dnsPrimary').addEventListener('input', function () { state.dnsDirty = true; });
+    el('dnsSecondary').addEventListener('input', function () { state.dnsDirty = true; });
+    el('dnsSave').addEventListener('click', saveDns);
+    ['calTemp', 'calHumidity'].forEach(function (id) {
+      el(id).addEventListener('input', function () {
+        paintRange(el(id));
+        updateCalibrationOutputs();
+        state.calDirty = true;
+      });
+    });
+    el('calSave').addEventListener('click', saveCalibration);
+    el('gatewayHttp').addEventListener('input', function () { state.gatewayDirty = true; });
+    el('gatewayWs').addEventListener('input', function () { state.gatewayDirty = true; });
+    el('gatewayTokenToggle').addEventListener('click', toggleGatewayToken);
+    el('gatewayClear').addEventListener('click', clearGateway);
+    el('gatewaySave').addEventListener('click', saveGateway);
+    el('otaUrl').addEventListener('input', function () { state.otaUrlDirty = true; });
+    el('otaPasswordToggle').addEventListener('click', toggleOtaPassword);
+    el('otaClear').addEventListener('click', clearOta);
+    el('otaSave').addEventListener('click', saveOta);
     el('scanBtn').addEventListener('click', scan);
     el('otaVersion').addEventListener('click', openInstalledNotes);
     el('otaCheckBtn').addEventListener('click', function () { runOtaAction('otaCheck'); });
@@ -2240,10 +2751,15 @@ details[open] summary .icon{transform:rotate(90deg)}
           { ssid: 'HomeNet', rssi: -48 },
           { ssid: 'Office-5G', rssi: -63 },
           { ssid: 'Cafe-Guest', rssi: -74 },
-          { ssid: 'Neighbor', rssi: -81 }
+          { ssid: 'Neighbor', rssi: -81 },
+          { ssid: 'Shop-Guest', rssi: -85 },
+          { ssid: 'Garage', rssi: -88 }
         ],
         saved: ['HomeNet', 'Office-5G'],
-        connected: 'HomeNet'
+        connected: 'HomeNet',
+        dnsEnabled: true,
+        dnsPrimary: '114.114.114.114',
+        dnsSecondary: '8.8.8.8'
       },
       control: {
         time: '14:32:08',
@@ -2256,9 +2772,14 @@ details[open] summary .icon{transform:rotate(90deg)}
         rtc: true,
         ntp: true,
         voiceStatus: 'HOLD TO TALK',
+        gatewayHttp: 'https://voice.example.com/v1/turn',
+        gatewayWs: 'wss://voice.example.com/ws/v1/turn',
+        gatewayTokenSet: true,
         temperatureC: 23.4,
         humidityPercent: 41.25,
         humidityText: '41.2',
+        calTempTenths: 0,
+        calHumidityTenths: 0,
         rtcAddress: 0x68,
         rtcLastSync: '2026-11-19 08:15:30',
         ntpSource: 'ntp.aliyun.com',
@@ -2276,6 +2797,9 @@ details[open] summary .icon{transform:rotate(90deg)}
         otaPending: false,
         ota: {
           configured: true,
+          url: 'https://file.example.com/ota/portable/manifest.json',
+          userSet: true,
+          passwordSet: true,
           stage: 'idle',
           progress: 0,
           candidate: '',
@@ -2494,6 +3018,42 @@ details[open] summary .icon{transform:rotate(90deg)}
         return mockOtaAction(body.action);
       }
       var nextId = String(++mock.id);
+      if (body.action === 'saveGateway' || body.action === 'saveOta' || body.action === 'saveDns' ||
+          body.action === 'saveCalibration' || body.action === 'clearGateway' ||
+          body.action === 'clearOta') {
+        if (mock.failNextSave) {
+          mock.failNextSave = false;
+          mock.completions[nextId] = { id: Number(nextId), ok: false, error: '写入设备设置失败' };
+        } else {
+          if (body.action === 'saveGateway') {
+            mock.control.gatewayHttp = body.http;
+            mock.control.gatewayWs = body.ws;
+            mock.control.gatewayTokenSet = mock.control.gatewayTokenSet === true || Boolean(body.token);
+          } else if (body.action === 'saveOta') {
+            mock.control.ota.url = body.url;
+            if (body.user) mock.control.ota.userSet = true;
+            if (body.password) mock.control.ota.passwordSet = true;
+          } else if (body.action === 'saveDns') {
+            mock.session.dnsEnabled = body.enabled === true;
+            mock.session.dnsPrimary = body.primary;
+            mock.session.dnsSecondary = body.secondary;
+          } else if (body.action === 'saveCalibration') {
+            mock.control.calTempTenths = body.temperature;
+            mock.control.calHumidityTenths = body.humidity;
+          } else if (body.action === 'clearGateway') {
+            mock.control.gatewayHttp = '';
+            mock.control.gatewayWs = '';
+            mock.control.gatewayTokenSet = false;
+          } else {
+            mock.control.ota.userSet = false;
+            mock.control.ota.passwordSet = false;
+          }
+          var completion = { id: Number(nextId), ok: true };
+          if (body.action === 'saveDns') completion.notice = 'DNS 已应用';
+          mock.completions[nextId] = completion;
+        }
+        return { id: Number(nextId) };
+      }
       if (mock.failNextSave) {
         mock.failNextSave = false;
         mock.completions[nextId] = { id: Number(nextId), ok: false, error: '写入设备设置失败' };

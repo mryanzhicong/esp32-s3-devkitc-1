@@ -9,6 +9,7 @@
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
 #include "core/helpers.h"
+#include "voice/gateway_config.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <atomic>
@@ -27,11 +28,11 @@ char session[64] = "esp32-voice";
 
 Mode modeFor(uint8_t protocol) { return protocol == 0 ? Mode::Http : Mode::WebSocket; }
 const char *urlFor(Mode selected) {
-  return selected == Mode::Http ? VoiceGatewayConfig::HTTP_URL : VoiceGatewayConfig::WS_URL;
+  return selected == Mode::Http ? GatewayConfig::httpUrl() : GatewayConfig::wsUrl();
 }
 const char *configState(Mode selected) {
   const char *url = urlFor(selected);
-  const char *token = VoiceGatewayConfig::DEVICE_TOKEN;
+  const char *token = GatewayConfig::token();
   if (!*url || !*token) return "incomplete";
   const char *prefix = selected == Mode::Http ? "https://" : "wss://";
   if (strncmp(url, prefix, strlen(prefix)) || !url[strlen(prefix)] ||
@@ -42,7 +43,7 @@ const char *configState(Mode selected) {
 bool beginTransport(Mode selected) {
   if (strcmp(configState(selected), "complete")) return false;
   const char *url = urlFor(selected);
-  const char *token = VoiceGatewayConfig::DEVICE_TOKEN;
+  const char *token = GatewayConfig::token();
   return selected == Mode::WebSocket
       ? VoiceWs::begin(url, token, session, networkConnected)
       : VoiceHttp::begin(url, token, session);
@@ -77,7 +78,7 @@ void probeHttp(void *) {
   bool ok = false;
   if (client) {
     // The gateway authenticates first, then rejects this empty WAV before invoking providers.
-    esp_http_client_set_header(client, "X-Device-Token", VoiceGatewayConfig::DEVICE_TOKEN);
+    esp_http_client_set_header(client, "X-Device-Token", GatewayConfig::token());
     esp_http_client_set_header(client, "X-Session-Id", session);
     esp_http_client_set_header(client, "Content-Type", "audio/wav");
     if (esp_http_client_open(client, 0) == ESP_OK) {
@@ -151,6 +152,34 @@ const char *VoiceAssistant::prepareProtocol(uint8_t protocol) {
   }
   switchStarted = uptime_ms();
   switching = true;
+  return nullptr;
+}
+
+const char *VoiceAssistant::applyGateway(const char *http, const char *ws, const char *token) {
+  if (busy() || switching) return "请等本轮语音结束后再保存";
+  // Persist before tearing the transport down so a failed NVS write leaves the
+  // running voice untouched.
+  if (!GatewayConfig::persist(http, ws, token)) return "写入网关配置失败";
+  endTransport();
+  GatewayConfig::apply(http, ws, token);
+  if (voiceEnabled) {
+    transportReady = beginTransport(mode);
+    if (transportReady) attachMicrophone();
+    else return strcmp(configState(mode), "complete") ? "地址与 Token 已保存，网关尚未配置"
+                                                      : "地址与 Token 已保存，但网关连接启动失败";
+  }
+  return nullptr;
+}
+
+const char *VoiceAssistant::clearGateway() {
+  if (busy() || switching) return "请等本轮语音结束后再清除";
+  if (!GatewayConfig::clear()) return "清除网关配置失败";
+  endTransport();
+  if (voiceEnabled) {
+    transportReady = beginTransport(mode);
+    if (transportReady) attachMicrophone();
+    else return "地址与 Token 已清除，网关尚未配置";
+  }
   return nullptr;
 }
 

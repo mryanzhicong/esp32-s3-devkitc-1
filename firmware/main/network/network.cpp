@@ -1,13 +1,16 @@
 #include "diagnostics/logging.h"
 #include "network/network.h"
 #include "network/clock.h"
+#include "network/dns_config.h"
 #include "network/wifi.h"
-#include "core/config.h"
 #include "esp_wifi.h"
 #include "esp_wifi_default.h"
 #include "esp_netif.h"
 #include "esp_event.h"
 #include "freertos/FreeRTOS.h"
+#include "lwip/sockets.h"
+#include "lwip/inet.h"
+#include <atomic>
 #include <stdio.h>
 #include <string.h>
 
@@ -52,24 +55,65 @@ void updateTraffic(uint32_t now) {
   lastTrafficAt = now;
 }
 
+esp_netif_dns_info_t cachedDnsMain{}, cachedDnsBackup{};
+bool cachedDnsMainValid = false, cachedDnsBackupValid = false;
+bool customDnsApplied = false;
+// Set by the event task, consumed by the main task after WifiManager has
+// processed the same event and published the new link state.
+std::atomic<bool> dnsIpEvent{false};
+std::atomic<bool> dnsDisconnected{false};
+
+void clearDhcpDnsCache() {
+  cachedDnsMainValid = false;
+  cachedDnsBackupValid = false;
+  customDnsApplied = false;
+}
+
+bool usableDns(const esp_netif_dns_info_t &info) {
+  return info.ip.type == ESP_IPADDR_TYPE_V4 && info.ip.u_addr.ip4.addr != 0;
+}
+
+void cacheDhcpDns() {
+  if (!stationNetif) return;
+  // Keep one DHCP sample per connection. The cache is cleared on disconnect so
+  // a new router's servers replace the previous router's, and customDnsApplied
+  // prevents sampling our own servers after they have been installed.
+  if (cachedDnsMainValid || cachedDnsBackupValid || customDnsApplied) return;
+  esp_netif_dns_info_t info{};
+  if (esp_netif_get_dns_info(stationNetif, ESP_NETIF_DNS_MAIN, &info) == ESP_OK &&
+      usableDns(info)) {
+    cachedDnsMain = info;
+    cachedDnsMainValid = true;
+  }
+  info = {};
+  if (esp_netif_get_dns_info(stationNetif, ESP_NETIF_DNS_BACKUP, &info) == ESP_OK &&
+      usableDns(info)) {
+    cachedDnsBackup = info;
+    cachedDnsBackupValid = true;
+  }
+}
+
+bool setDnsServer(esp_netif_dns_type_t type, const char *address) {
+  if (!stationNetif || !address || !address[0]) return false;
+  in_addr parsed{};
+  if (inet_pton(AF_INET, address, &parsed) != 1 || parsed.s_addr == 0) return false;
+  esp_netif_dns_info_t dns{};
+  dns.ip.type = ESP_IPADDR_TYPE_V4;
+  dns.ip.u_addr.ip4.addr = parsed.s_addr;
+  return esp_netif_set_dns_info(stationNetif, type, &dns) == ESP_OK;
+}
+
 void onWifi(void *, esp_event_base_t base, int32_t id, void *data) {
   WifiManager::onEvent(base, id, data);
+  if (base == WIFI_EVENT &&
+      (id == WIFI_EVENT_STA_DISCONNECTED || id == WIFI_EVENT_STA_STOP)) {
+    dnsDisconnected.store(true);
+  }
   if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
     const auto *event = static_cast<wifi_event_sta_disconnected_t *>(data);
     ESP_LOGW(LogTags::Wifi, "Disconnected, reason=%u", event ? event->reason : 0);
   } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
-    if (WifiConfig::USE_CUSTOM_DNS && stationNetif) {
-      esp_netif_dns_info_t dns{};
-      dns.ip.type = ESP_IPADDR_TYPE_V4;
-      dns.ip.u_addr.ip4.addr = ESP_IP4TOADDR(
-          WifiConfig::DNS_PRIMARY[0], WifiConfig::DNS_PRIMARY[1],
-          WifiConfig::DNS_PRIMARY[2], WifiConfig::DNS_PRIMARY[3]);
-      esp_netif_set_dns_info(stationNetif, ESP_NETIF_DNS_MAIN, &dns);
-      dns.ip.u_addr.ip4.addr = ESP_IP4TOADDR(
-          WifiConfig::DNS_SECONDARY[0], WifiConfig::DNS_SECONDARY[1],
-          WifiConfig::DNS_SECONDARY[2], WifiConfig::DNS_SECONDARY[3]);
-      esp_netif_set_dns_info(stationNetif, ESP_NETIF_DNS_BACKUP, &dns);
-    }
+    dnsIpEvent.store(true);
     ESP_LOGI(LogTags::Wifi, "IP acquired");
   }
 }
@@ -124,6 +168,16 @@ void NetworkServices::update(uint32_t now) {
   if (!initialized) return;
   updateTraffic(now);
   WifiManager::update(now);
+  // Process DNS after WifiManager has published the new link state, so the
+  // first GOT_IP is never dropped as "offline". The cache is still read before
+  // custom servers are applied.
+  if (dnsDisconnected.exchange(false)) clearDhcpDnsCache();
+  if (dnsIpEvent.load() && WifiManager::isLinked()) {
+    dnsIpEvent.store(false);
+    cacheDhcpDns();
+    if (applyDnsSettings() == DnsApplyResult::Failed)
+      ESP_LOGW(LogTags::Wifi, "DNS apply failed");
+  }
 }
 WifiStatus NetworkServices::wifi() {
   WifiStatus result;
@@ -156,3 +210,30 @@ bool NetworkServices::connected() {
 }
 bool NetworkServices::available() { return initialized; }
 ClockReading NetworkServices::clock() { return ClockService::reading(); }
+NetworkServices::DnsApplyResult NetworkServices::applyDnsSettings() {
+  if (!stationNetif) return DnsApplyResult::Failed;
+  if (!WifiManager::isLinked()) return DnsApplyResult::Pending;
+  if (DnsConfig::enabled()) {
+    if (!setDnsServer(ESP_NETIF_DNS_MAIN, DnsConfig::primary())) {
+      ESP_LOGW(LogTags::Wifi, "Custom primary DNS rejected");
+      return DnsApplyResult::Failed;
+    }
+    const char *secondary = DnsConfig::secondary();
+    if (!setDnsServer(ESP_NETIF_DNS_BACKUP, secondary[0] ? secondary : DnsConfig::primary())) {
+      ESP_LOGW(LogTags::Wifi, "Custom backup DNS rejected");
+      return DnsApplyResult::Failed;
+    }
+    customDnsApplied = true;
+    return DnsApplyResult::Applied;
+  }
+  // Restore the servers the DHCP client provided before custom DNS was applied.
+  if (!cachedDnsMainValid && !cachedDnsBackupValid) return DnsApplyResult::Pending;
+  if (cachedDnsMainValid &&
+      esp_netif_set_dns_info(stationNetif, ESP_NETIF_DNS_MAIN, &cachedDnsMain) != ESP_OK)
+    return DnsApplyResult::Failed;
+  esp_netif_dns_info_t backup = cachedDnsBackupValid ? cachedDnsBackup : cachedDnsMain;
+  if (esp_netif_set_dns_info(stationNetif, ESP_NETIF_DNS_BACKUP, &backup) != ESP_OK)
+    return DnsApplyResult::Failed;
+  customDnsApplied = false;
+  return DnsApplyResult::Applied;
+}

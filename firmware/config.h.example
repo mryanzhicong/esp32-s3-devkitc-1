@@ -3,41 +3,9 @@
 
 // 复制为同目录的 config.h 后修改；config.h 不纳入 Git。
 // 修改后重新执行 idf.py build 并烧录。
-
-// ==================== 语音网关 ====================
-// WSS：wss://voice.example.com/ws/v1/turn
-// HTTPS：https://voice.example.com/v1/turn
-// DEVICE_TOKEN 与服务器 gateway/config.json 的 server.device_token 一致。
-namespace VoiceGatewayConfig {
-constexpr char HTTP_URL[] = "";
-constexpr char WS_URL[] = "";
-constexpr char DEVICE_TOKEN[] = "";
-}
-
-// ==================== 远程 OTA ====================
-// 设备从独立的文件服务器读取更新清单和版本化镜像，与语音网关的地址和令牌无关。
-// 下载账号在首次迁移时通过 USB 串口执行 `ota_login <用户名> <密码>` 写入 NVS；
-// 下面的编译期账号只是未配置 NVS 时的后备值，建议留空。
-// 清单要求 board 与下方 BOARD 相同、project 与本工程名相同。
-namespace FirmwareConfig {
-constexpr char BOARD[] = "portable";
-constexpr char FIRMWARE_URL[] = "https://file.example.com/ota/portable/manifest.json";
-constexpr char OTA_USERNAME[] = "";
-constexpr char OTA_PASSWORD[] = "";
-}
-
-// ==================== 配网、DNS 与服务参数 ====================
-// 路由器的名称和密码通过手机配网保存到 NVS，不在源码中预设。
-
-namespace WifiConfig {
-// 手机配网热点密码：填写 8～63 个可打印 ASCII 字符；留空则每次随机生成。
-constexpr char SETUP_AP_PASSWORD[] = "";
-// true：使用下方指定的 DNS；false：使用路由器通过 DHCP 分配的默认 DNS。
-constexpr bool USE_CUSTOM_DNS = true;
-// IP 地址通过 DHCP 自动获取；每次获得地址后重新应用以下 DNS。
-constexpr uint8_t DNS_PRIMARY[] = {114, 114, 114, 114};
-constexpr uint8_t DNS_SECONDARY[] = {8, 8, 8, 8};
-}
+//
+// 本文件只放编译期工程参数。网关地址/Token、OTA 地址/账号、DNS 和热点设置
+// 全部通过手机管理页写入 NVS，这里不提供后备值。
 
 namespace AppSettings {
 

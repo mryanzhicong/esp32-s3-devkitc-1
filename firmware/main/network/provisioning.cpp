@@ -1,5 +1,6 @@
 #include "network/provisioning.h"
 #include "network/control.h"
+#include "network/dns_config.h"
 #include "esp_http_server.h"
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
@@ -7,7 +8,6 @@
 #include "cJSON.h"
 #include "nvs.h"
 #include "network/wifi.h"
-#include "core/config.h"
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
@@ -80,6 +80,9 @@ esp_err_t stateHandler(httpd_req_t *req) {
   cJSON_AddStringToObject(json, "token", csrf);
   cJSON_AddStringToObject(json, "address", WifiManager::hotspotAddress());
   cJSON_AddStringToObject(json, "connected", connected);
+  cJSON_AddBoolToObject(json, "dnsEnabled", DnsConfig::enabled());
+  cJSON_AddStringToObject(json, "dnsPrimary", DnsConfig::primary());
+  cJSON_AddStringToObject(json, "dnsSecondary", DnsConfig::secondary());
   cJSON *array = cJSON_AddArrayToObject(json, "networks");
   for (uint8_t i = 0; i < count; ++i) {
     cJSON *item = cJSON_CreateObject(); cJSON_AddStringToObject(item, "ssid", copy[i].ssid);
@@ -123,7 +126,7 @@ esp_err_t saveHotspot(httpd_req_t *req, const char *body) {
         const char *separator = strchr(previous, '\n');
         if (separator) key = separator + 1;
       } else if (loaded != ESP_ERR_NVS_NOT_FOUND) err = loaded;
-      if (!key) key = WifiConfig::SETUP_AP_PASSWORD;
+      if (!key) key = "";
     }
     snprintf(config, sizeof(config), "%s\n%s", address->valuestring, key);
     if (err == ESP_OK) err = nvs_set_str(storage, "config", config);
@@ -140,7 +143,7 @@ esp_err_t commandHandler(httpd_req_t *req) {
   char supplied[25] = {};
   if (!localClient(req) || httpd_req_get_hdr_value_str(req, "X-Setup-Token", supplied, sizeof(supplied)) != ESP_OK || strcmp(supplied, csrf))
     return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Invalid setup session");
-  char body[384] = {}; size_t used = 0;
+  char body[1024] = {}; size_t used = 0;
   if (req->content_len <= 0 || req->content_len >= sizeof(body))
     return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid request size");
   while (used < req->content_len) {

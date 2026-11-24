@@ -11,7 +11,7 @@ int loginCommand(int argc, char **argv) {
     return 1;
   }
   if (!OtaUpdater::saveCredentials(argv[1], argv[2])) {
-    printf("保存失败：账号或密码无效。\n");
+    printf("保存失败：账号或密码无效、尚未配置 OTA 地址，或固件更新正在进行。\n");
     return 1;
   }
   printf("OTA 下载账号已保存到 NVS，重启后仍然有效。\n");
@@ -22,7 +22,7 @@ int logoutCommand(int argc, char **argv) {
   (void)argc;
   (void)argv;
   if (!OtaUpdater::clearCredentials()) {
-    printf("清除失败。\n");
+    printf("清除失败：固件更新正在进行或写入失败。\n");
     return 1;
   }
   printf("OTA 下载账号已清除。\n");

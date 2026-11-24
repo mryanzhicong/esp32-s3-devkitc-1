@@ -21,10 +21,10 @@
 
 固件已经能用 HTTPS 访问网关：
 
-- `config.h` 中有 `HTTP_URL`、`WS_URL`、`DEVICE_TOKEN`；
+- 网关的 `HTTP_URL`、`WS_URL`、`DEVICE_TOKEN` 保存在 NVS，由手机管理页「设置 → AI 网关」写入；
 - `http_transport.cpp` 使用 `esp_crt_bundle_attach` 校验证书，请求头带 `X-Device-Token`。
 
-OTA 单独配置文件服务器地址和下载账号。语音网关的地址、协议和 `DEVICE_TOKEN` 继续用于语音。
+OTA 单独配置文件服务器地址和下载账号，同样保存在 NVS。语音网关的地址、协议和 `DEVICE_TOKEN` 与 OTA 无关。
 
 ## 3. 新分区表（便携版）
 

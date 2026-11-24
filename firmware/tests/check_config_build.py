@@ -1,4 +1,4 @@
-"""Build all gateway configuration states in a checkout without private config."""
+"""Build the engineering-config variants in a checkout without private config."""
 import json
 import os
 from pathlib import Path
@@ -7,8 +7,7 @@ import sys
 
 PROJECT = Path(__file__).resolve().parents[1]
 CONFIG = PROJECT / "config.h"
-HTTP_URL = "https://voice.example.com/v1/turn"
-WS_URL = "wss://voice.example.com/ws/v1/turn"
+NTP_PLACEHOLDER = "ntp.config-check.invalid"
 
 
 def build(idf: Path) -> bytes:
@@ -41,38 +40,25 @@ def main() -> None:
     owned_content = None
     template = (PROJECT / "config.h.example").read_text(encoding="utf-8")
     sizes = {}
-    cases = [(mode, diagnostics) for mode in ("dual", "ws") for diagnostics in (1, 0)]
     try:
-        for mode, diagnostics in cases:
-            case = f"{mode}_diagnostics_{diagnostics}"
+        for diagnostics in (1, 0):
+            case = f"diagnostics_{diagnostics}"
             if owned_content is not None:
                 if CONFIG.read_text(encoding="utf-8") != owned_content:
                     raise RuntimeError("Configuration changed externally; leaving it untouched.")
                 CONFIG.unlink()
-            owned_content = template.replace(
-                'constexpr char HTTP_URL[] = "";',
-                f'constexpr char HTTP_URL[] = "{HTTP_URL if mode == "dual" else ""}";',
-            ).replace(
-                'constexpr char WS_URL[] = "";',
-                f'constexpr char WS_URL[] = "{WS_URL}";',
-            ).replace(
-                'constexpr char DEVICE_TOKEN[] = "";',
-                'constexpr char DEVICE_TOKEN[] = "build-check-placeholder-000000000000000000000000";',
-            ).replace('"ntp.aliyun.com"', '"ntp.config-check.invalid"')
-            if mode == "ws":
-                level = 4 if diagnostics else 0
-                owned_content = owned_content.replace("#define APP_LOG_LEVEL 3", f"#define APP_LOG_LEVEL {level}")
+            owned_content = template.replace('"ntp.aliyun.com"', f'"{NTP_PLACEHOLDER}"')
             owned_content = owned_content.replace(
                 "#define APP_DIAGNOSTICS_ENABLED 1", f"#define APP_DIAGNOSTICS_ENABLED {diagnostics}"
             )
+            if diagnostics == 0:
+                owned_content = owned_content.replace("#define APP_LOG_LEVEL 3", "#define APP_LOG_LEVEL 0")
             with CONFIG.open("x", encoding="utf-8", newline="\n") as target:
                 target.write(owned_content)
             binary = build(idf)
             symbols = check_common_artifact(binary, case)
-            if WS_URL.encode() not in binary or (HTTP_URL.encode() in binary) != (mode == "dual"):
-                raise RuntimeError(f"{mode}: wrong gateway endpoint in image")
-            if b"ntp.config-check.invalid" not in binary:
-                raise RuntimeError(f"{mode}: runtime configuration was not applied")
+            if NTP_PLACEHOLDER.encode() not in binary:
+                raise RuntimeError(f"{case}: compile-time setting was not applied")
             if diagnostics == 0 and "reportDiagnostics()" in symbols:
                 raise RuntimeError(f"{case}: WS diagnostic reporter was not removed")
             if b'{"type":"ack","bytes":%lu}' not in binary:
@@ -84,10 +70,8 @@ def main() -> None:
                 CONFIG.unlink()
     binary = build(idf)
     check_common_artifact(binary, "unconfigured")
-    if HTTP_URL.encode() in binary or WS_URL.encode() in binary:
-        raise RuntimeError("Unconfigured build still contains a temporary endpoint")
-    if b"ntp.config-check.invalid" in binary:
-        raise RuntimeError("Unconfigured build still contains temporary runtime settings")
+    if NTP_PLACEHOLDER.encode() in binary:
+        raise RuntimeError("Unconfigured build still contains temporary settings")
     sizes["unconfigured"] = len(binary)
     print("Configuration builds passed:", sizes)
 

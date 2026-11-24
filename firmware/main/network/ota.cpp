@@ -1,6 +1,6 @@
 #include "network/ota.h"
 #include "app/settings.h"
-#include "core/config.h"
+#include "board/board_config.h"
 #include "core/helpers.h"
 #include "core/task_config.h"
 #include "diagnostics/logging.h"
@@ -33,6 +33,8 @@ namespace {
 constexpr char NvsNamespace[] = "ota";
 constexpr char NvsUserKey[] = "user";
 constexpr char NvsPasswordKey[] = "password";
+constexpr char NvsUrlKey[] = "url";
+constexpr char NvsConfigKey[] = "config";
 constexpr char NvsBadVersionKey[] = "bad-version";
 
 constexpr size_t UrlCapacity = 192;
@@ -47,6 +49,9 @@ constexpr uint32_t FirstCheckDelayMs = 20000;
 // A new image is confirmed once the UI is up for a minute and the manifest was read.
 constexpr uint32_t ConfirmStableMs = 60000;
 constexpr uint32_t ConfirmDeadlineMs = 10 * 60 * 1000;
+// While an image waits for confirmation, retry the manifest fetch even when
+// automatic updates are off; the fetch is the proof that the new image works.
+constexpr uint32_t ConfirmCheckRetryMs = 30000;
 
 enum class Stage : uint8_t { Idle, Checking, Downloading, Waiting, Writing, Verifying, Reboot, Failed };
 enum class Request : uint8_t { None, Check, ScheduledCheck, Install, AutoInstall };
@@ -87,6 +92,8 @@ struct Shared {
   bool pending = false;       // the running image waits for esp_ota_mark_app_valid_cancel_rollback()
   bool manifestSeen = false;  // a manifest was fetched since boot, the confirmation requirement
   bool configured = false;
+  bool configBusy = false;    // a web/console write is updating the OTA config
+  char url[UrlCapacity] = {};
   bool autoUpdate = false;
   uint32_t checkIntervalMs = Settings::OTA_CHECK_INTERVAL_MS[Settings::OTA_CHECK_INTERVAL_DEFAULT];
   bool idle = false;
@@ -199,15 +206,102 @@ void loadIdentity() {
   portEXIT_CRITICAL(&stateLock);
 }
 
-bool loadCredentials(Credentials &credentials) {
-  memset(&credentials, 0, sizeof credentials);
-  const bool stored = readStoredString(NvsUserKey, credentials.user, sizeof credentials.user) &&
-                      readStoredString(NvsPasswordKey, credentials.password, sizeof credentials.password);
-  if (!stored) {
-    copyText(credentials.user, sizeof credentials.user, FirmwareConfig::OTA_USERNAME);
-    copyText(credentials.password, sizeof credentials.password, FirmwareConfig::OTA_PASSWORD);
+struct StoredConfig {
+  char url[UrlCapacity] = {};
+  char user[CredentialCapacity] = {};
+  char password[CredentialCapacity] = {};
+};
+
+bool parseConfigRecord(const char *record, StoredConfig &out) {
+  const char *first = record ? strchr(record, '\n') : nullptr;
+  if (!first) return false;
+  const char *second = strchr(first + 1, '\n');
+  if (!second) return false;
+  const size_t urlLength = static_cast<size_t>(first - record);
+  const size_t userLength = static_cast<size_t>(second - first - 1);
+  const size_t passwordLength = strlen(second + 1);
+  if (urlLength + 1 > sizeof out.url || userLength + 1 > sizeof out.user ||
+      passwordLength + 1 > sizeof out.password)
+    return false;
+  memcpy(out.url, record, urlLength);
+  out.url[urlLength] = 0;
+  memcpy(out.user, first + 1, userLength);
+  out.user[userLength] = 0;
+  memcpy(out.password, second + 1, passwordLength);
+  out.password[passwordLength] = 0;
+  return out.url[0] != 0;
+}
+
+bool readConfigRecord(StoredConfig &out) {
+  memset(&out, 0, sizeof out);
+  char record[UrlCapacity + 2 * CredentialCapacity + 2] = {};
+  if (readStoredString(NvsConfigKey, record, sizeof record) && parseConfigRecord(record, out))
+    return true;
+  // Backward compatibility: earlier firmware stored url/user/password separately.
+  memset(&out, 0, sizeof out);
+  readStoredString(NvsUrlKey, out.url, sizeof out.url);
+  readStoredString(NvsUserKey, out.user, sizeof out.user);
+  readStoredString(NvsPasswordKey, out.password, sizeof out.password);
+  return out.url[0] != 0 || (out.user[0] != 0 && out.password[0] != 0);
+}
+
+bool writeConfigRecord(const char *url, const char *user, const char *password) {
+  char record[UrlCapacity + 2 * CredentialCapacity + 2] = {};
+  const int written = snprintf(record, sizeof record, "%s\n%s\n%s", url ? url : "",
+                               user ? user : "", password ? password : "");
+  return written > 0 && static_cast<size_t>(written) < sizeof record &&
+         storeString(NvsConfigKey, record);
+}
+
+bool validCredentialText(const char *value) {
+  if (!value) return false;
+  const size_t length = strlen(value);
+  if (length < 1 || length + 1 > CredentialCapacity) return false;
+  for (size_t i = 0; i < length; ++i)
+    if (value[i] < 32 || value[i] > 126) return false;
+  return true;
+}
+
+void resolveCredentials(const StoredConfig &stored, Credentials &out) {
+  memset(&out, 0, sizeof out);
+  if (stored.user[0] && stored.password[0]) {
+    copyText(out.user, sizeof out.user, stored.user);
+    copyText(out.password, sizeof out.password, stored.password);
   }
-  return credentials.user[0] && credentials.password[0];
+}
+
+bool beginConfigWrite() {
+  bool allowed = false;
+  portENTER_CRITICAL(&stateLock);
+  allowed = shared.ready && !shared.configBusy && !shared.active && !shared.published.busy &&
+            shared.request == Request::None;
+  if (allowed) shared.configBusy = true;
+  portEXIT_CRITICAL(&stateLock);
+  return allowed;
+}
+
+void endConfigWrite() {
+  portENTER_CRITICAL(&stateLock);
+  shared.configBusy = false;
+  portEXIT_CRITICAL(&stateLock);
+}
+
+void publishConfig(const StoredConfig &stored) {
+  Credentials credentials;
+  resolveCredentials(stored, credentials);
+  portENTER_CRITICAL(&stateLock);
+  copyText(shared.url, sizeof shared.url, stored.url);
+  shared.credentials = credentials;
+  shared.configured = shared.url[0] != 0 && credentials.user[0] != 0 &&
+                      credentials.password[0] != 0;
+  shared.published.configured = shared.configured;
+  portEXIT_CRITICAL(&stateLock);
+}
+
+void currentUrl(char *out, size_t size) {
+  portENTER_CRITICAL(&stateLock);
+  copyText(out, size, shared.url);
+  portEXIT_CRITICAL(&stateLock);
 }
 
 bool buildAuthorization(char *out, size_t size) {
@@ -275,7 +369,7 @@ bool parseManifest(const char *body, OtaManifest::Fields &fields, OtaReleaseNote
     cJSON_Delete(json);
     return fail(error, errorSize, "清单字段缺失或超长");
   }
-  if (!OtaManifest::equal(fields.board, FirmwareConfig::BOARD)) {
+  if (!OtaManifest::equal(fields.board, BoardInfo::ID)) {
     cJSON_Delete(json);
     return fail(error, errorSize, "清单不是本型号固件");
   }
@@ -511,8 +605,10 @@ bool installImage(const OtaManifest::Fields &fields, char *error, size_t errorSi
   if (running && slot->address == running->address) return fail(error, errorSize, "目标分区正在运行");
   if (!OtaManifest::acceptableSize(fields.size, slot->size))
     return fail(error, errorSize, "镜像大小超出目标分区");
+  char manifestUrl[UrlCapacity] = {};
+  currentUrl(manifestUrl, sizeof manifestUrl);
   char url[UrlCapacity] = {};
-  if (!OtaManifest::imageUrl(FirmwareConfig::FIRMWARE_URL, fields.image, url, sizeof url))
+  if (!OtaManifest::imageUrl(manifestUrl, fields.image, url, sizeof url))
     return fail(error, errorSize, "镜像名无效");
 
   std::unique_ptr<char, decltype(&free)> image(
@@ -592,7 +688,9 @@ void runCheck(Request request) {
   OtaManifest::Fields fields;
   char error[ErrorCapacity] = {};
   OtaReleaseNotes notes;
-  bool fetched = httpGetManifest(FirmwareConfig::FIRMWARE_URL, fields, notes, error, sizeof error);
+  char manifestUrl[UrlCapacity] = {};
+  currentUrl(manifestUrl, sizeof manifestUrl);
+  bool fetched = httpGetManifest(manifestUrl, fields, notes, error, sizeof error);
   if (fetched) {
     const auto *slot = esp_ota_get_next_update_partition(nullptr);
     if (!slot || !OtaManifest::acceptableSize(fields.size, slot->size))
@@ -682,7 +780,7 @@ bool requestUpdate(Request request) {
       (request != Request::Install || hasCandidate);
   const bool accepted =
       allowed && shared.ready && shared.configured && connected && !shared.active &&
-      shared.request == Request::None && !shared.published.busy;
+      shared.request == Request::None && !shared.published.busy && !shared.configBusy;
   if (accepted) shared.request = request;
   portEXIT_CRITICAL(&stateLock);
   if (accepted) xSemaphoreGive(wake);
@@ -727,11 +825,17 @@ bool OtaUpdater::begin() {
   shared.bootMs = uptime_ms();
   loadIdentity();
   const auto *description = esp_app_get_description();
+  StoredConfig stored;
+  readConfigRecord(stored);
   Credentials credentials;
-  const bool loaded = loadCredentials(credentials);
+  resolveCredentials(stored, credentials);
+  const bool loaded = credentials.user[0] && credentials.password[0];
+  char url[UrlCapacity] = {};
+  copyText(url, sizeof url, stored.url);
   portENTER_CRITICAL(&stateLock);
   shared.credentials = credentials;
-  shared.configured = loaded && FirmwareConfig::FIRMWARE_URL[0] != 0;
+  copyText(shared.url, sizeof shared.url, url);
+  shared.configured = loaded && shared.url[0] != 0;
   shared.published.configured = shared.configured;
   portEXIT_CRITICAL(&stateLock);
   char bad[sizeof shared.published.badVersion] = {};
@@ -775,19 +879,35 @@ bool OtaUpdater::begin() {
 void OtaUpdater::update(uint32_t now) {
   if (!shared.ready) return;
   confirmPending(now);
-  bool configured = false;
+  bool configured = false, autoUpdate = false, pendingVerify = false, manifestSeen = false;
+  bool firstCheckStarted = false;
+  uint32_t bootMs = 0, lastCheckMs = 0, checkIntervalMs = 0;
   portENTER_CRITICAL(&stateLock);
   configured = shared.configured;
+  autoUpdate = shared.autoUpdate;
+  pendingVerify = shared.pending;
+  manifestSeen = shared.manifestSeen;
+  firstCheckStarted = shared.firstCheckStarted;
+  bootMs = shared.bootMs;
+  lastCheckMs = shared.lastCheckMs;
+  checkIntervalMs = shared.checkIntervalMs;
   portEXIT_CRITICAL(&stateLock);
   const bool connected = NetworkServices::connected();
   if (configured && connected) {
-    bool due = false;
-    portENTER_CRITICAL(&stateLock);
-    due = shared.firstCheckStarted ? uptime_ms() - shared.lastCheckMs >= shared.checkIntervalMs :
-                                    now - shared.bootMs >= FirstCheckDelayMs;
-    portEXIT_CRITICAL(&stateLock);
-    if (due && requestUpdate(Request::ScheduledCheck)) return;
-    requestUpdate(Request::AutoInstall);
+    // A manually installed image still needs one manifest fetch to be confirmed,
+    // even when the automatic-update switch is off. Regular checks and automatic
+    // installs remain gated by autoUpdate below.
+    if (pendingVerify && !manifestSeen) {
+      const bool due = firstCheckStarted ? now - lastCheckMs >= ConfirmCheckRetryMs
+                                         : now - bootMs >= FirstCheckDelayMs;
+      if (due && requestUpdate(Request::ScheduledCheck)) return;
+    }
+    if (autoUpdate) {
+      const bool due = firstCheckStarted ? now - lastCheckMs >= checkIntervalMs
+                                         : now - bootMs >= FirstCheckDelayMs;
+      if (due && requestUpdate(Request::ScheduledCheck)) return;
+      requestUpdate(Request::AutoInstall);
+    }
   }
 }
 
@@ -795,13 +915,16 @@ OtaStatus OtaUpdater::status() {
   OtaStatus copy;
   portENTER_CRITICAL(&stateLock);
   copy = shared.published;
+  copyText(copy.url, sizeof copy.url, shared.url);
+  copy.userSet = shared.credentials.user[0] != 0;
+  copy.passwordSet = shared.credentials.password[0] != 0;
   portEXIT_CRITICAL(&stateLock);
   return copy;
 }
 
 bool OtaUpdater::busy() {
   portENTER_CRITICAL(&stateLock);
-  const bool active = shared.published.busy;
+  const bool active = shared.published.busy || shared.active || shared.configBusy;
   portEXIT_CRITICAL(&stateLock);
   return active;
 }
@@ -840,37 +963,81 @@ void OtaUpdater::setSchedule(bool autoInstall, uint32_t checkIntervalMs) {
 }
 
 bool OtaUpdater::saveCredentials(const char *username, const char *password) {
-  if (!username || !password) return false;
-  const size_t userLength = strlen(username);
-  const size_t passwordLength = strlen(password);
-  if (userLength == 0 || userLength + 1 > CredentialCapacity || passwordLength == 0 ||
-      passwordLength + 1 > CredentialCapacity)
-    return false;
-  for (size_t i = 0; i < userLength; ++i)
-    if (username[i] < 32 || username[i] > 126) return false;
-  for (size_t i = 0; i < passwordLength; ++i)
-    if (password[i] < 32 || password[i] > 126) return false;
-  if (!storeString(NvsUserKey, username) || !storeString(NvsPasswordKey, password)) return false;
-  portENTER_CRITICAL(&stateLock);
-  copyText(shared.credentials.user, sizeof shared.credentials.user, username);
-  copyText(shared.credentials.password, sizeof shared.credentials.password, password);
-  shared.configured = FirmwareConfig::FIRMWARE_URL[0] != 0;
-  shared.published.configured = shared.configured;
-  portEXIT_CRITICAL(&stateLock);
-  return true;
+  if (!validCredentialText(username) || !validCredentialText(password)) return false;
+  if (!beginConfigWrite()) return false;
+  char url[UrlCapacity] = {};
+  currentUrl(url, sizeof url);
+  StoredConfig next;
+  copyText(next.url, sizeof next.url, url);
+  copyText(next.user, sizeof next.user, username);
+  copyText(next.password, sizeof next.password, password);
+  const bool saved = url[0] && writeConfigRecord(next.url, next.user, next.password);
+  if (saved) publishConfig(next);
+  endConfigWrite();
+  return saved;
 }
 
 bool OtaUpdater::clearCredentials() {
-  const bool erased = eraseKey(NvsUserKey);
-  eraseKey(NvsPasswordKey);
-  Credentials credentials;
-  const bool fallback = loadCredentials(credentials);
+  if (!beginConfigWrite()) return false;
+  char url[UrlCapacity] = {};
+  currentUrl(url, sizeof url);
+  if (!url[0]) {
+    StoredConfig stored;
+    readConfigRecord(stored);
+    copyText(url, sizeof url, stored.url);
+  }
+  bool saved = false;
+  if (url[0]) {
+    StoredConfig next;
+    copyText(next.url, sizeof next.url, url);
+    saved = writeConfigRecord(next.url, "", "");
+    if (saved) publishConfig(next);
+  } else {
+    // Nothing is configured; drop both the record and the legacy keys.
+    eraseKey(NvsConfigKey);
+    eraseKey(NvsUserKey);
+    eraseKey(NvsPasswordKey);
+    StoredConfig empty;
+    publishConfig(empty);
+    saved = true;
+  }
+  endConfigWrite();
+  return saved;
+}
+
+bool OtaUpdater::saveConfig(const char *url, const char *username, const char *password) {
+  if (!url || !url[0]) return false;
+  const bool hasCredentials = username && username[0] && password && password[0];
+  if (hasCredentials && (!validCredentialText(username) || !validCredentialText(password)))
+    return false;
+  if (!beginConfigWrite()) return false;
+  StoredConfig stored;
+  readConfigRecord(stored);
+  char previousUrl[UrlCapacity] = {};
   portENTER_CRITICAL(&stateLock);
-  shared.credentials = credentials;
-  shared.configured = fallback && FirmwareConfig::FIRMWARE_URL[0] != 0;
-  shared.published.configured = shared.configured;
+  copyText(previousUrl, sizeof previousUrl, shared.url);
   portEXIT_CRITICAL(&stateLock);
-  return erased;
+  StoredConfig next;
+  copyText(next.url, sizeof next.url, url);
+  if (hasCredentials) {
+    copyText(next.user, sizeof next.user, username);
+    copyText(next.password, sizeof next.password, password);
+  } else {
+    copyText(next.user, sizeof next.user, stored.user);
+    copyText(next.password, sizeof next.password, stored.password);
+  }
+  const bool saved = writeConfigRecord(next.url, next.user, next.password);
+  if (saved) {
+    publishConfig(next);
+    if (strcmp(previousUrl, url) != 0) {
+      clearCandidate();
+      portENTER_CRITICAL(&stateLock);
+      copyText(shared.published.result, sizeof shared.published.result, "已更换 OTA 服务器");
+      portEXIT_CRITICAL(&stateLock);
+    }
+  }
+  endConfigWrite();
+  return saved;
 }
 
 bool OtaUpdater::credentialsConfigured() {
