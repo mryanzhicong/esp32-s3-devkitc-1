@@ -176,6 +176,7 @@ const char *voiceError(const VoiceStatus &voice) {
 }
 
 void drawTft(TftUi::View &view, const VoiceStatus &voice, uint32_t now) {
+  view.setLightTheme(settings.tftLightTheme);
   using TftUi::Stage;
   using VoiceCaptions::Field;
   const auto wifi = NetworkServices::wifi();
@@ -302,7 +303,8 @@ void followVoiceLight(bool refresh) {
   const bool follow = settings.lightFollowsVoice && aiPage;
   if (refresh) RgbLight::invalidateOutputCache();
   if (follow) {
-    RgbLight::setRgb(settings.lightEnabled, showingError ? UiTheme::Warning : UiTheme::Accent,
+    const auto &palette = UiTheme::forLightMode(settings.tftLightTheme);
+    RgbLight::setRgb(settings.lightEnabled, showingError ? palette.warning : palette.accent,
                     settings.lightBrightness);
   } else if (following || refresh) {
     RgbLight::set(settings.lightEnabled, settings.lightColor, settings.lightBrightness);
@@ -355,6 +357,7 @@ void AppController::update() {
   input(now, VoiceAssistant::status());
   const auto previous = settings;
   Control::update(settings);
+  if (previous.tftLightTheme != settings.tftLightTheme) redraw = true;
   if (previous.screenTimeout != settings.screenTimeout) {
     power.touch(now);
     if (power.sleeping) setScreenAwake(true, now);

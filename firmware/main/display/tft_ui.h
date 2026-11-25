@@ -1,5 +1,6 @@
 #pragma once
 
+#include "display/theme.h"
 #include "lvgl.h"
 #include <cstdint>
 #include <string>
@@ -56,6 +57,7 @@ struct Firmware {
 class View {
  public:
   explicit View(const Fonts &fonts);
+  void setLightTheme(bool enabled);
 
   void clock(const char *time, const char *date, const Reading &reading, Status status);
   void environment(const Reading &reading, Status status);
@@ -80,8 +82,12 @@ class View {
   void statusBar(Status status);
   Gauge gauge(int x, const char *unit);
   void showReplyPage(std::size_t start);
+  void setupVoiceArt(Stage stage);
+  void updateVoiceArt(const Conversation &state);
 
   Fonts fonts_;
+  const UiTheme::Palette *palette_ = &UiTheme::Dark;
+  bool themeChanged_ = false;
   Page page_ = Page::None;
   lv_obj_t *screen_ = nullptr;
   lv_obj_t *time_ = nullptr;
@@ -115,10 +121,8 @@ class View {
   std::size_t replyPageStart_ = 0;
   std::size_t replyNextPage_ = std::string::npos;
   lv_obj_t *voiceTitle_ = nullptr;
-  lv_obj_t *halo_ = nullptr;
-  lv_obj_t *orb_ = nullptr;
-  lv_obj_t *orbCenter_ = nullptr;
-  lv_obj_t *countdown_ = nullptr;
+  lv_obj_t *voiceArt_ = nullptr;
+  lv_obj_t *voiceParts_[7]{};
   Stage stage_ = Stage::Listening;
   lv_obj_t *toast_ = nullptr;
   lv_obj_t *toastText_ = nullptr;

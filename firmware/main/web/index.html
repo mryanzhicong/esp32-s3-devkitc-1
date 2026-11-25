@@ -739,6 +739,13 @@ details[open] summary .icon{transform:rotate(90deg)}
       <section class="card">
         <h2>屏幕显示</h2>
         <div class="field">
+          <div class="field-head"><span class="field-label">TFT 主题</span><span class="save-fb" data-fb="tftTheme"></span></div>
+          <div class="seg" role="radiogroup" aria-label="TFT 主题">
+            <label><input type="radio" name="tftTheme" value="0" data-key="tftTheme"><span>黑橙</span></label>
+            <label><input type="radio" name="tftTheme" value="1" data-key="tftTheme"><span>暖白绿</span></label>
+          </div>
+        </div>
+        <div class="field">
           <div class="field-head"><span class="field-label">屏幕旋转</span><span class="save-fb" data-fb="rotate"></span></div>
           <div class="seg" role="radiogroup" aria-label="屏幕旋转">
             <label><input type="radio" name="rotate" value="0" data-key="rotate"><span>0°</span></label>
@@ -1519,6 +1526,7 @@ details[open] summary .icon{transform:rotate(90deg)}
     setSwitch('voiceToggle', values.voice);
     setRadio('gateway', values.gatewayProtocol);
     setRadio('rotate', values.rotate);
+    setRadio('tftTheme', values.tftTheme);
     setChips('backlightChips', 'backlight', values.backlight);
     setChips('otaIntervalChips', 'otaCheckInterval',
       values.otaCheckInterval === undefined ? 1 : values.otaCheckInterval);
@@ -2688,9 +2696,9 @@ details[open] summary .icon{transform:rotate(90deg)}
         if (input.checked) saveSetting('gatewayProtocol', Number(input.value), input);
       });
     });
-    $$('input[name="rotate"]').forEach(function (input) {
+    $$('input[name="rotate"], input[name="tftTheme"]').forEach(function (input) {
       input.addEventListener('change', function () {
-        if (input.checked) saveSetting('rotate', Number(input.value), input);
+        if (input.checked) saveSetting(input.dataset.key, Number(input.value), input);
       });
     });
     $$('input[name="apmode"]').forEach(function (input) {
@@ -2791,7 +2799,7 @@ details[open] summary .icon{transform:rotate(90deg)}
         psramTotal: 16777216,
         psramFree: 12582912,
         flashBytes: 33554432,
-        version: '1.2.0',
+        version: '1.2.1',
         project: 'DevKitC-Portable',
         partition: 'ota_0',
         otaPending: false,
@@ -2807,8 +2815,11 @@ details[open] summary .icon{transform:rotate(90deg)}
           lastCheck: '21:40:12',
           result: '已是最新版本',
           busy: false,
-          installedDate: '2026-11-20',
-          installedNotes: ['优化语音和 OTA 的内存使用。']
+          installedDate: '2026-11-25',
+          installedNotes: [
+            'TFT 新增黑橙和暖白绿两套主题，默认黑橙。可在手机管理页切换，重启后保留选择。',
+            '聆听、思考、回答和完成分别显示同心环、旋转弧线、音量波形和勾形标记。'
+          ]
         },
         partitions: [
           { label: 'nvs', type: 'data/nvs', offset: 0x9000, used: 18432, total: 20480 },
@@ -2835,6 +2846,7 @@ details[open] summary .icon{transform:rotate(90deg)}
           sound: 1,
           light: 1,
           rotate: 0,
+          tftTheme: 0,
           voice: 1,
           gatewayProtocol: 1,
           wifiEnabled: 1,
@@ -2850,6 +2862,7 @@ details[open] summary .icon{transform:rotate(90deg)}
           sound: 1,
           light: 1,
           rotate: 1,
+          tftTheme: 1,
           voice: 1,
           gatewayProtocol: 1,
           wifiEnabled: 1,

@@ -20,6 +20,7 @@ constexpr Descriptor entries[] = {
     {Key::AutoUpdate, "autoUpdate", "ota-auto", 1, nullptr, &Values::autoUpdate},
     {Key::OtaCheckInterval, "otaCheckInterval", "ota-check-int", OTA_CHECK_INTERVAL_COUNT - 1,
      &Values::otaCheckInterval, nullptr},
+    {Key::TftTheme, "tftTheme", "tft-light", 1, nullptr, &Values::tftLightTheme},
 };
 static_assert(sizeof(entries) / sizeof(entries[0]) == KEY_COUNT);
 static_assert([] {

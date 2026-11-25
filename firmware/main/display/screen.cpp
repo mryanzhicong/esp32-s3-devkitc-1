@@ -44,14 +44,14 @@ esp_err_t setPanelRotation(bool rotated180) {
 void showFontNotice(lv_display_t *display) {
   auto *screen = lv_display_get_screen_active(display);
   lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_set_style_bg_color(screen, lv_color_hex(UiTheme::Background), 0);
+  lv_obj_set_style_bg_color(screen, lv_color_hex(UiTheme::Dark.background), 0);
   lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 
   auto *message = lv_label_create(screen);
   lv_obj_set_width(message, lv_pct(90));
   lv_obj_set_style_text_font(message, LV_FONT_DEFAULT, 0);
   lv_obj_set_style_text_align(message, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_color(message, lv_color_hex(UiTheme::Warning), 0);
+  lv_obj_set_style_text_color(message, lv_color_hex(UiTheme::Dark.warning), 0);
   lv_obj_set_style_text_line_space(message, 5, 0);
   lv_label_set_text(message, "TFT font unavailable\n\nFlash the font partition\nand restart the device.");
   lv_obj_center(message);

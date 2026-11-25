@@ -2,6 +2,10 @@
 
 ```spec
 %changelog
+* Wed Nov 25 2026 DevKitC-Portable - 1.2.1
+- TFT 新增黑橙和暖白绿两套主题，默认黑橙。可在手机管理页切换，重启后保留选择。
+- 聆听、思考、回答和完成分别显示同心环、旋转弧线、音量波形和勾形标记。
+
 * Tue Nov 24 2026 DevKitC-Portable - 1.2.0
 - 手机端可调 SHT41 温湿度补偿，步进 0.1，默认 0，保存后下次采样生效。
 - 手机端可配置 AI 网关的 HTTPS/WSS 地址和 Token，空闲时重连。

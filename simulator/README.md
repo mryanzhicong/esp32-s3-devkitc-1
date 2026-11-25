@@ -17,16 +17,17 @@ cmake --build build --config Release --parallel
 
 | 按键 | 操作 |
 | --- | --- |
-| `1`（SW1） | 短按切换表盘、环境、连接页，长按熄屏 |
+| `1`（SW1） | 短按切换表盘、环境、连接、设备与更新四页，长按熄屏 |
 | `2`（SW2） | 长按录音、松开发送。短按打断思考或播放，在完成页翻页，或在空闲时查看上一轮字幕 |
 | `E` | 模拟网关连接失败 |
 | `B` | 在常驻页面显示亮度提示 |
+| `T` | 切换黑橙和暖白绿主题 |
 
 长按阈值与固件一致，为 450 ms。空闲 55 秒后亮度降到 20%，60 秒后熄屏。变暗或熄屏后按 `1` 或 `2` 恢复显示，当次按键只恢复显示。
 
 用 `tft_sim --unconfigured` 模拟未保存 Wi-Fi 的设备，开机检查后自动显示连接页。
 
-用 `tft_sim --screenshots build/screenshots` 导出所有页面和对话阶段的原始 240 × 240 BMP 截图。此模式无需打开窗口。
+默认以黑橙主题启动，加 `--light` 直接启动暖白绿主题。用 `tft_sim --screenshots build/theme-dark` 和 `tft_sim --light --screenshots build/theme-light` 分别导出两套原始 240 × 240 BMP 截图，无需打开窗口。
 
 ## 手机管理页预览
 

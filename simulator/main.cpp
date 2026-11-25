@@ -54,8 +54,8 @@ void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels) {
 
 void clock(TftUi::View &view, uint32_t now, TftUi::Status status = Status) {
   const unsigned minutes = (14 * 60 + 32 + now / 60000) % (24 * 60);
-  char time[8];
-  std::snprintf(time, sizeof(time), "%02u:%02u", minutes / 60, minutes % 60);
+  char time[9];
+  std::snprintf(time, sizeof(time), "%02u:%02u:%02u", minutes / 60, minutes % 60, now / 1000 % 60);
   view.clock(time, "11月20日 周五", Reading, status);
 }
 
@@ -63,6 +63,19 @@ void connection(TftUi::View &view, TftUi::Status status = Status) {
   view.connection("ESP32-Portable", "http://10.10.10.10",
                   "WIFI:T:WPA;S:ESP32-Portable;P:preview-only;;",
                   status.wifiBars ? "路由器 Wi-Fi 已连接" : "尚未配置路由器 Wi-Fi", status);
+}
+
+void device(TftUi::View &view, TftUi::Status status, bool updating = false) {
+  TftUi::Firmware sample{};
+  sample.version = "1.2.1";
+  sample.partition = "ota_0";
+  sample.check = "11:08";
+  sample.result = updating ? "" : "已是最新版本";
+  sample.stage = "正在下载固件 58%";
+  sample.busy = updating;
+  sample.progress = 58;
+  sample.hint = "短按 AI 键检查更新";
+  view.device(sample, status);
 }
 
 bool capture(TftUi::View &view, Display &host, const std::filesystem::path &directory) {
@@ -88,6 +101,10 @@ bool capture(TftUi::View &view, Display &host, const std::filesystem::path &dire
   if (!save("environment")) return false;
   connection(view);
   if (!save("connection")) return false;
+  device(view, Status);
+  if (!save("device")) return false;
+  device(view, Status, true);
+  if (!save("device-update")) return false;
   constexpr char longSsid[] = "ESP32-Portable-Living-Room-Guest";
   const auto longSsidQr = std::string("WIFI:T:WPA;S:") + longSsid + ";P:preview-only;;";
   view.connection(longSsid, "http://10.10.10.10", longSsidQr.c_str(),
@@ -97,7 +114,7 @@ bool capture(TftUi::View &view, Display &host, const std::filesystem::path &dire
   if (!save("listening")) return false;
   view.conversation({Stage::Thinking, 0, 0, 0, 700, Transcript});
   if (!save("thinking")) return false;
-  view.conversation({Stage::Replying, 34, 0, 0, 1200, Reply});
+  view.conversation({Stage::Replying, 58, 0, 0, 1200, Reply});
   if (!save("replying")) return false;
   view.conversation({Stage::Done, 0, 0, 100, 0, Reply});
   if (!save("done")) return false;
@@ -113,10 +130,10 @@ bool capture(TftUi::View &view, Display &host, const std::filesystem::path &dire
 
 class Simulator {
  public:
-  Simulator(TftUi::View &view, bool configured)
+  Simulator(TftUi::View &view, bool configured, bool light)
       : view_(view), status_(configured ? Status : TftUi::Status{false, false, 0}),
-        page_(configured ? 0 : 2) {
-    view_.boot("传感器已就绪", configured ? "网络已就绪" : "等待配置 Wi-Fi");
+        page_(configured ? 0 : 2), light_(light) {
+    drawBoot();
   }
 
   void event(const SDL_KeyboardEvent &event, uint32_t now) {
@@ -126,6 +143,12 @@ class Simulator {
       if (event.type == SDL_KEYDOWN && !power_.sleeping) {
         if (key == SDLK_e) enter(Stage::Error, now);
         if (key == SDLK_b && !inConversation_) view_.toast("亮度 70%");
+        if (key == SDLK_t) {
+          light_ = !light_;
+          view_.setLightTheme(light_);
+          if (booting_) drawBoot();
+          else if (!inConversation_) drawPage(now);
+        }
       }
       return;
     }
@@ -197,7 +220,7 @@ class Simulator {
     if (index == 0) {
       if (event == Event::Held) sleep();
       if (event == Event::ClickReleased && !inConversation_) {
-        page_ = (page_ + 1) % 3;
+        page_ = (page_ + 1) % 4;
         drawPage(now);
       }
     } else if (event == Event::Held) {
@@ -205,7 +228,9 @@ class Simulator {
     } else if (event == Event::HoldReleased && inConversation_ && stage_ == Stage::Listening) {
       enter(Stage::Thinking, now);
     } else if (event == Event::ClickReleased) {
-      if ((inConversation_ && stage_ == Stage::Replying) || (!inConversation_ && hasReply_)) {
+      if (!inConversation_ && page_ == 3) {
+        view_.toast("已是最新版本");
+      } else if ((inConversation_ && stage_ == Stage::Replying) || (!inConversation_ && hasReply_)) {
         enter(Stage::Done, now);
       } else if (inConversation_ && stage_ == Stage::Thinking) {
         drawPage(now);
@@ -240,7 +265,12 @@ class Simulator {
       case 0: clock(view_, now, status_); break;
       case 1: view_.environment(Reading, status_); break;
       case 2: connection(view_, status_); break;
+      case 3: device(view_, status_); break;
     }
+  }
+
+  void drawBoot() {
+    view_.boot("传感器已就绪", status_.wifiBars ? "网络已就绪" : "等待配置 Wi-Fi");
   }
 
   TftUi::View &view_;
@@ -248,6 +278,7 @@ class Simulator {
   std::array<Input, 2> buttons_{};
   ScreenPower power_;
   int page_;
+  bool light_;
   Stage stage_ = Stage::Listening;
   uint32_t started_ = 0;
   bool booting_ = true;
@@ -256,7 +287,7 @@ class Simulator {
   bool hasReply_ = false;
 };
 
-int run(const char *output, bool configured) {
+int run(const char *output, bool configured, bool light) {
   using SurfacePtr = std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)>;
   using WindowPtr = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
   using RendererPtr = std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)>;
@@ -268,7 +299,7 @@ int run(const char *output, bool configured) {
   TexturePtr texture(nullptr, SDL_DestroyTexture);
   if (!frame) return 1;
   if (!output) {
-    window.reset(SDL_CreateWindow("Portable TFT — 1: SW1 | 2: SW2 | E: error | B: toast",
+    window.reset(SDL_CreateWindow("Portable TFT — 1: SW1 | 2: SW2 | T: theme | E: error | B: toast",
                                   SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                   Size * 3, Size * 3, SDL_WINDOW_RESIZABLE));
     if (!window) return 1;
@@ -296,7 +327,7 @@ int run(const char *output, bool configured) {
     return lv_freetype_font_create(path.c_str(), LV_FREETYPE_FONT_RENDER_MODE_BITMAP,
                                    size, LV_FREETYPE_FONT_STYLE_NORMAL);
   };
-  const std::array loaded{loadFont(16), loadFont(20), loadFont(24), loadFont(72)};
+  const std::array loaded{loadFont(16), loadFont(20), loadFont(24), loadFont(52)};
   const TftUi::Fonts fonts{loaded[0], loaded[1], loaded[2], loaded[3]};
   int result = 0;
   if (!fonts.body || !fonts.subtitle || !fonts.title || !fonts.time) {
@@ -304,10 +335,11 @@ int run(const char *output, bool configured) {
     result = 1;
   } else {
     TftUi::View view(fonts);
+    view.setLightTheme(light);
     if (output) {
       result = capture(view, host, output) ? 0 : 1;
     } else {
-      Simulator simulator(view, configured);
+      Simulator simulator(view, configured, light);
       bool running = true;
       bool dimmed = false;
       while (running) {
@@ -342,18 +374,23 @@ int run(const char *output, bool configured) {
 int main(int argc, char **argv) {
   const char *output = nullptr;
   bool configured = true;
-  if (argc == 3 && std::string(argv[1]) == "--screenshots") output = argv[2];
-  else if (argc == 2 && std::string(argv[1]) == "--unconfigured") configured = false;
-  else if (argc != 1) {
-    std::fprintf(stderr, "Usage: tft_sim [--unconfigured | --screenshots DIRECTORY]\n");
-    return 2;
+  bool light = false;
+  for (int i = 1; i < argc; ++i) {
+    const std::string option = argv[i];
+    if (option == "--light") light = true;
+    else if (option == "--unconfigured") configured = false;
+    else if (option == "--screenshots" && i + 1 < argc) output = argv[++i];
+    else {
+      std::fprintf(stderr, "Usage: tft_sim [--light] [--unconfigured] [--screenshots DIRECTORY]\n");
+      return 2;
+    }
   }
   SDL_SetMainReady();
   if (SDL_Init(output ? SDL_INIT_TIMER : SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
     std::fprintf(stderr, "SDL initialization: %s\n", SDL_GetError());
     return 1;
   }
-  const int result = run(output, configured);
+  const int result = run(output, configured, light);
   if (result && *SDL_GetError()) std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
   SDL_Quit();
   return result;
