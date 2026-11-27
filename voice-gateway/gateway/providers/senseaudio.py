@@ -67,7 +67,7 @@ class StreamingASR(base.STT):
     RATES = frozenset({16000})
     Config = StreamingASRConfig
 
-    async def transcribe(self, rate, audio, ready):
+    async def transcribe(self, rate, audio, ready, on_speech_end=None):
         config = self.config
         seconds = config.timeout_seconds
         start = {"event": "task_start", "model": config.model,
@@ -75,6 +75,9 @@ class StreamingASR(base.STT):
         for key in ("vad_setting", "transcription_setting"):
             if getattr(config, key) is not None:
                 start[key] = getattr(config, key)
+        if on_speech_end is not None and hasattr(on_speech_end, "silence_ms"):
+            start["vad_setting"] = {**(config.vad_setting or {}),
+                                    "silence_duration": on_speech_end.silence_ms}
         async with base.upstream(config.endpoint_url, base.bearer(config.api_key), "STT") as ws:
             await expect(ws, "connected_success", "STT", seconds)
             await ws.send(json.dumps(start, ensure_ascii=False))
@@ -105,6 +108,8 @@ class StreamingASR(base.STT):
                         parts[segment] = data["text"]
                         if len(parts) > 128 or sum(map(len, parts.values())) > 4000:
                             raise GatewayError("TRANSCRIPT_LIMIT", "Transcript is too long")
+                        if not finish_sent and on_speech_end and data["text"].strip():
+                            await on_speech_end("vad")
                     elif item.get("event") == "task_finished":
                         if not finish_sent:
                             raise GatewayError("PROVIDER_PROTOCOL", "STT finished before audio ended")

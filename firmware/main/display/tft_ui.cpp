@@ -160,14 +160,14 @@ void View::start(Page page) {
 
 void View::statusBar(Status status) {
   if (status_ && status.aiReady == lastStatus_.aiReady && status.muted == lastStatus_.muted &&
-      status.wifiBars == lastStatus_.wifiBars) return;
+      status.wifiBars == lastStatus_.wifiBars && status.wakeListening == lastStatus_.wakeListening) return;
   if (status_) lv_obj_delete(status_);
   lastStatus_ = status;
   const bool offline = page_ == Page::Clock && status.wifiBars == 0;
   status_ = box(screen_, 0, 0, Size, offline ? 51 : 30, palette_->background);
   const uint32_t aiColor = status.aiReady ? palette_->normal : palette_->secondary;
   box(status_, 12, 17, 6, 6, aiColor, LV_RADIUS_CIRCLE);
-  label(status_, 24, 10, 40, fonts_.body, aiColor, "AI", LV_TEXT_ALIGN_LEFT);
+  label(status_, 24, 10, 40, fonts_.body, aiColor, status.wakeListening ? "监听" : "AI", LV_TEXT_ALIGN_LEFT);
   if (status.muted) label(status_, 66, 10, 108, fonts_.body, palette_->secondary, "静音");
   for (int i = 0; i < 4; ++i) {
     const int height = 4 + 3 * i;

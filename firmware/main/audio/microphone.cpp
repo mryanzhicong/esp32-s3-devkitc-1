@@ -18,7 +18,8 @@ i2s_chan_handle_t rx = nullptr;
 SemaphoreHandle_t captureLock = nullptr;
 TaskHandle_t captureTask = nullptr;
 bool capturing = false;
-std::atomic<bool> stopRequested{false};
+Microphone::PcmSink monitor = nullptr;
+std::atomic<bool> stopRequested{true};
 portMUX_TYPE statusLock = portMUX_INITIALIZER_UNLOCKED;
 MicrophoneStatus latest;
 Microphone::PcmSink pcmSink = nullptr;
@@ -34,7 +35,7 @@ void task(void *) {
   bool readErrorReported = false;
   for (;;) {
     xSemaphoreTake(captureLock, portMAX_DELAY);
-    if (!capturing || stopRequested.load()) {
+    if (!capturing || (stopRequested.load() && !monitor)) {
       xSemaphoreGive(captureLock);
       readErrorReported = false;
       ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -73,7 +74,13 @@ void task(void *) {
     const auto sink = pcmSink;
     void *const sinkContext = pcmSinkContext;
     portEXIT_CRITICAL(&statusLock);
-    if (sink && count) {
+    if (monitor && count) {
+      int16_t left[kFrames];
+      for (size_t i = 0; i < count; ++i)
+        left[i] = static_cast<int16_t>(samples[i * 2] >> 16);
+      monitor(left, count, nullptr);
+    }
+    if (!stopRequested.load() && sink && count) {
       int16_t mono[kFrames];
       for (size_t i = 0; i < count; ++i)
         mono[i] = static_cast<int16_t>(samples[i * 2 + ch] >> 16);
@@ -129,7 +136,7 @@ bool Microphone::startCapture() {
 void Microphone::stopCapture() {
   if (!captureLock || stopRequested.exchange(true)) return;
   xSemaphoreTake(captureLock, portMAX_DELAY);
-  if (capturing) {
+  if (capturing && !monitor) {
     capturing = false;
     const auto result = i2s_channel_disable(rx);
     if (result != ESP_OK)
@@ -151,4 +158,23 @@ void Microphone::setPcmSink(PcmSink sink, void *context) {
   pcmSink = sink;
   pcmSinkContext = context;
   portEXIT_CRITICAL(&statusLock);
+}
+
+bool Microphone::setMonitor(PcmSink sink) {
+  if (!captureLock) return false;
+  xSemaphoreTake(captureLock, portMAX_DELAY);
+  if (sink && !capturing) capturing = i2s_channel_enable(rx) == ESP_OK;
+  monitor = capturing ? sink : nullptr;
+  if (!sink && capturing && stopRequested.load()) {
+    capturing = false;
+    i2s_channel_disable(rx);
+    portENTER_CRITICAL(&statusLock);
+    latest.receiving = false;
+    latest.level = 0;
+    portEXIT_CRITICAL(&statusLock);
+  }
+  const bool started = monitor != nullptr;
+  xSemaphoreGive(captureLock);
+  if (started) xTaskNotifyGive(captureTask);
+  return started;
 }

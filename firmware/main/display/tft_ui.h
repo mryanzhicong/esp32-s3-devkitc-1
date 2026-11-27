@@ -22,6 +22,7 @@ struct Status {
   bool aiReady;
   bool muted;
   int wifiBars;  // 0 when disconnected, 1–4 when connected.
+  bool wakeListening = false;
 };
 
 struct Reading {

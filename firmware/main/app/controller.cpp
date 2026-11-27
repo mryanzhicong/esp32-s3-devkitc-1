@@ -14,6 +14,7 @@
 #include "network/ota.h"
 #include "network/wifi.h"
 #include "voice/assistant.h"
+#include "voice/wake.h"
 #include "voice/audio_format.h"
 #include "voice/captions.h"
 #include "driver/gpio.h"
@@ -96,6 +97,20 @@ bool consumeWake(Button::Event event, bool &wakePress, uint32_t now) {
   return wakePress || power.sleeping;
 }
 
+void startVoice(uint32_t now, VoiceAssistant::Trigger trigger) {
+  VoiceWake::pause();
+  bootPage = false;
+  aiPage = true;
+  reviewing = showingError = advanceReply = false;
+  replyProgress = 0;
+  transcriptShown = false;
+  VoiceAssistant::start(NetworkServices::connected(), trigger);
+  setScreenAwake(true, now);
+  startedRecording = trigger == VoiceAssistant::Trigger::Hold &&
+                     VoiceAssistant::status().stage == VoiceStage::Recording;
+  redraw = true;
+}
+
 void input(uint32_t now, const VoiceStatus &voice) {
   if (!inputReady) return;
   using Event = Button::Event;
@@ -115,14 +130,7 @@ void input(uint32_t now, const VoiceStatus &voice) {
   if (event == Event::Pressed) startedRecording = false;
   if (consumeWake(event, aiWakePress, now)) return;
   if (event == Event::Held && !VoiceAssistant::busy() && !OtaUpdater::busy()) {
-    bootPage = false;
-    aiPage = true;
-    reviewing = showingError = advanceReply = false;
-    replyProgress = 0;
-    transcriptShown = false;
-    VoiceAssistant::start(NetworkServices::connected());
-    startedRecording = VoiceAssistant::status().stage == VoiceStage::Recording;
-    redraw = true;
+    startVoice(now, VoiceAssistant::Trigger::Hold);
   } else if (event == Event::HoldReleased && startedRecording) {
     VoiceAssistant::finish();
   } else if (event == Event::ClickReleased) {
@@ -136,6 +144,8 @@ void input(uint32_t now, const VoiceStatus &voice) {
       }
     } else if (reviewing) {
       advanceReply = DisplayDriver::hasTftUi();
+    } else if (voice.stage == VoiceStage::Recording) {
+      VoiceAssistant::finish();
     } else if (voice.stage != VoiceStage::Cancelling && VoiceAssistant::cancel()) {
       if (voice.stage == VoiceStage::Playing) {
         reviewReply(now, true);
@@ -170,6 +180,7 @@ const char *voiceError(const VoiceStatus &voice) {
   if (voice.stage == VoiceStage::Unconfigured) return "请先配置语音网关";
   if (!NetworkServices::connected()) return "Wi-Fi 未连接";
   if (!settings.soundEnabled) return "扬声器已静音";
+  if (!strcmp(voice.message, "NO_SPEECH")) return "没有听到说话";
   if (!strcmp(voice.message, "TOO SHORT")) return "录音时间太短";
   if (!strcmp(voice.message, "PLAYBACK FAILED")) return "语音播放失败";
   return "语音网关暂不可用";
@@ -181,7 +192,7 @@ void drawTft(TftUi::View &view, const VoiceStatus &voice, uint32_t now) {
   using VoiceCaptions::Field;
   const auto wifi = NetworkServices::wifi();
   const bool aiReady = wifi.connected && voice.stage == VoiceStage::Ready;
-  const TftUi::Status status{aiReady, !settings.soundEnabled, wifi.connected ? wifi.signalBars : 0};
+  const TftUi::Status status{aiReady, !settings.soundEnabled, wifi.connected ? wifi.signalBars : 0, VoiceWake::listening()};
   const auto ota = OtaUpdater::status();
   if (ota.busy || page == Page::Device) {
     char stageText[40] = {};
@@ -363,6 +374,11 @@ void AppController::update() {
     if (power.sleeping) setScreenAwake(true, now);
   }
   captureNotice(previous, now);
+  const bool wakeEnabled = settings.wakeWord && settings.voiceEnabled && settings.gatewayProtocol == 1;
+  const bool wakeAllowed = wakeEnabled && settings.soundEnabled && NetworkServices::connected() &&
+                           VoiceAssistant::autoEndReady() && !VoiceAssistant::busy() && !OtaUpdater::busy();
+  if (VoiceWake::update(wakeEnabled, wakeAllowed, settings.wakeSensitive))
+    startVoice(now, VoiceAssistant::Trigger::Wake);
   const auto voice = VoiceAssistant::status();
   const bool talking = VoiceAssistant::busy();
   if (bootPage && now - bootStarted >= 1800) {

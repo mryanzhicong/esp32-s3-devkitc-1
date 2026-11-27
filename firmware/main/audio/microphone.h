@@ -15,6 +15,8 @@ using PcmSink = void (*)(const int16_t *samples, size_t frames, void *context);
 bool begin();
 bool startCapture();
 void stopCapture();
+// The independent local listener receives the physical left channel.
+bool setMonitor(PcmSink sink);
 MicrophoneStatus status();
 void setPcmSink(PcmSink sink, void *context);
 }

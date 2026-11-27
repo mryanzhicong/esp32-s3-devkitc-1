@@ -215,10 +215,13 @@ void VoiceAssistant::setNetworkConnected(bool connected) {
                                        : mode == Mode::WebSocket && transportReady;
   if (useWebSocket) VoiceWs::setNetworkConnected(connected);
 }
-void VoiceAssistant::start(bool connected) {
+bool VoiceAssistant::autoEndReady() {
+  return !switching && transportReady && mode == Mode::WebSocket && VoiceWs::autoEndReady();
+}
+void VoiceAssistant::start(bool connected, Trigger trigger) {
   if (switching || !transportReady || busy()) return;
   VoiceCaptions::clear();
-  if (mode == Mode::WebSocket) VoiceWs::start(connected);
+  if (mode == Mode::WebSocket) VoiceWs::start(connected, trigger);
   else if (mode == Mode::Http) VoiceHttp::start(connected);
 }
 void VoiceAssistant::finish() {

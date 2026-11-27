@@ -17,6 +17,7 @@ import logging
 from fastapi import WebSocket, WebSocketDisconnect
 
 from .. import timing
+from ..end_of_turn import EndOfTurn
 from ..config import WS_MAX_RECORD_SECONDS
 from ..errors import GatewayError, failure_details, identity, public_error
 from ..runtime import Runtime, Session, Turn
@@ -64,6 +65,8 @@ class Connection:
         self.context: dict = {}
         self.trigger: str | None = None
         self.end_mode = "manual"
+        self.record_seconds = self.max_record_seconds
+        self.auto_end = None
         for waiter in self.command_waiters.values():
             if not waiter.done():
                 waiter.cancel()
@@ -183,22 +186,18 @@ class Connection:
         else:
             waiter.set_result({"ok": False, "error": result.error or "FAILED"})
 
-    async def speech_end(self, reason: str = "vad"):
-        if reason not in protocol.SPEECH_END_REASONS:
-            # STT adapters may signal a sentence end rather than a v2 reason.
-            logger.debug("speech_end callback carried no known reason; using vad")
-            reason = "vad"
-        if self.phase == "recording":
-            await self.control("speech_end", reason=reason)
+    async def speech_end(self, reason: str):
+        async with self.send_lock:
+            if self.phase != "recording":
+                return
+            payload = {"type": "speech_end", "reason": reason}
+            if self.turn_id is not None and "turn_id" in self.enabled:
+                payload["turn_id"] = self.turn_id
+            await self.socket.send_json(payload)
 
     def speech_end_handler(self):
-        if self.protocol != 2 or "speech_end" not in self.enabled or self.end_mode != "auto":
-            return None
-
-        async def on_speech_end(reason: str = "vad"):
-            await self.speech_end(reason)
-
-        return on_speech_end
+        if self.protocol == 2 and "speech_end" in self.enabled and self.end_mode == "auto":
+            return EndOfTurn(self.assistant["auto_end"], self.record_seconds, self.speech_end)
 
     async def send_audio(self, pcm: bytes):
         window = self.server["audio_window_bytes"]
@@ -211,10 +210,14 @@ class Connection:
     async def recording_ready(self):
         self.input_ready = True
         await self.control("recording", sample_rate=INPUT_RATE, channels=1)
+        if self.auto_end:
+            self.auto_end.start()
 
     async def audio_input(self):
         while (chunk := await self.audio.get()) is not None:
             yield chunk
+        if self.auto_end and self.auto_end.reason == "no_speech":
+            raise GatewayError("NO_SPEECH", "No speech was recognized", 422)
         if self.received < MIN_INPUT_BYTES:
             raise GatewayError("TOO_SHORT", "Recording is too short")
 
@@ -245,7 +248,7 @@ class Connection:
     async def run_turn(self, session: Session, text: str | None, captions: bool,
                        timeline: timing.Timeline):
         turn_id = self.turn_id
-        on_speech_end = self.speech_end_handler()
+        self.auto_end = self.speech_end_handler()
         with timing.turn(timeline):
             error, reply = None, ""
             try:
@@ -254,7 +257,7 @@ class Connection:
                         async with asyncio.timeout(self.max_record_seconds + 30):
                             text = await self.pipeline.recognize(INPUT_RATE, self.audio_input(),
                                                                  self.recording_ready,
-                                                                 on_speech_end=on_speech_end)
+                                                                 on_speech_end=self.auto_end)
                     reply = await self.respond(text, session, captions, self.context)
             except asyncio.CancelledError:
                 raise
@@ -270,6 +273,8 @@ class Connection:
                                self.phase, self.received, self.sent, self.played,
                                failure_details(exc, self.secrets))
             finally:
+                if self.auto_end:
+                    await self.auto_end.stop()
                 self.phase = "idle"
                 self.input_ready = False
                 self.release()
@@ -320,12 +325,19 @@ class Connection:
             text = text.strip()
         elif command.get("sample_rate") != INPUT_RATE or command.get("channels") != 1:
             raise GatewayError("PROTOCOL", "Recording must be 16 kHz mono PCM16")
+        record_seconds = self.max_record_seconds
+        if end_mode == "auto":
+            limit = command.get("max_seconds", record_seconds)
+            if type(limit) is not int or not 1 <= limit <= 120:
+                raise GatewayError("PROTOCOL", "max_seconds must be an integer from 1 to 120")
+            record_seconds = min(limit, record_seconds)
         timeline = timing.Timeline("ws", self.pipeline.routes, voice=text is None,
                                    protocol=self.protocol, trigger=trigger)
         self.reserved = self.runtime.reserve(self.identifier)
         self.timeline = timeline
         self.reset()
         self.turn_id, self.context, self.trigger, self.end_mode = turn_id, context, trigger, end_mode
+        self.record_seconds = record_seconds
         self.phase = "recording" if text is None else "responding"
         self.task = asyncio.create_task(self.run_turn(
             self.reserved.session, text, command.get("captions") is True, timeline))
@@ -338,9 +350,14 @@ class Connection:
             return
         if self.phase != "recording" or not self.input_ready:
             raise GatewayError("PROTOCOL", "Invalid recording frame")
+        remaining = self.record_seconds * INPUT_RATE * 2 - self.received
+        if len(data) > remaining:
+            if not self.auto_end:
+                raise GatewayError("RECORDING_LIMIT", "Recording is too long")
+            data = data[:remaining]
+            if not data:
+                return
         self.received += len(data)
-        if self.received > self.max_record_seconds * INPUT_RATE * 2:
-            raise GatewayError("RECORDING_LIMIT", "Recording is too long")
         async with asyncio.timeout(3):
             await self.audio.put(data)
 
@@ -370,6 +387,8 @@ class Connection:
                 raise GatewayError("PROTOCOL", "Unexpected control message")
             self.timeline.mark("record_end")
             self.phase = "finishing"
+            if self.auto_end:
+                await self.auto_end.stop()
             async with asyncio.timeout(3):
                 await self.audio.put(None)
         elif kind == "ack":

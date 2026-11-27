@@ -21,9 +21,9 @@ from ..errors import GatewayError
 logger = logging.getLogger("uvicorn.error")
 
 # Capabilities this gateway can enable. The device's declared order is kept in
-# hello_ack.enabled; unknown names are ignored. ``speech_end`` is the protocol
-# channel only: deciding when the user stopped talking is plan 04.
-CAPABILITIES = ("turn_id", "keep_alive_on_error", "context", "commands", "speech_end")
+# hello_ack.enabled. auto_end distinguishes a working endpoint detector from
+# older gateways that advertise only the speech_end message channel.
+CAPABILITIES = ("turn_id", "keep_alive_on_error", "context", "commands", "speech_end", "auto_end")
 CODECS = ("pcm_s16le",)
 CODEC = "pcm_s16le"
 AUDIO = {"downlink": CODEC, "uplink": CODEC}

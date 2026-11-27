@@ -19,7 +19,7 @@
 
 默认使用双核 240 MHz、性能优化编译，以及 32 MB 八线 Flash 和 16 MB 八线 PSRAM。Flash 和 PSRAM 均使用 80 MHz DDR。
 
-Flash 分区为 `nvs`（20 KiB）、`otadata`（8 KiB）、`ota_0` 和 `ota_1`（各 8 MiB）、`font`（10 MiB）、`model`（3 MiB）和 `storage`（约 2.94 MiB，当前固件未挂载）。`font` 保存原版 TTF 和许可全文。`model` 预留给[唤醒词](../docs/roadmap/04-auto-stop-and-wake-word.md)，接入 ESP-SR 后由 `idf.py flash` 自动写入。只更新应用时可用 `idf.py -p COM端口 app-flash`，字体继续留在原分区。若屏幕显示「TFT font unavailable」，请烧录字体后重启。
+Flash 分区为 `nvs`（20 KiB）、`otadata`（8 KiB）、`ota_0` 和 `ota_1`（各 8 MiB）、`font`（10 MiB）、`model`（3 MiB）和 `storage`（约 2.94 MiB，当前固件未挂载）。`font` 保存原版 TTF 和许可全文。`model` 保存[唤醒词](../docs/04-auto-stop-and-wake-word/usage.md#烧录唤醒模型)所需的 ESP-SR 模型，由 `idf.py flash` 写入。只更新应用时可用 `idf.py -p COM端口 app-flash`，字体继续留在原分区。若屏幕显示「TFT font unavailable」，请烧录字体后重启。
 
 ## 远程固件升级
 

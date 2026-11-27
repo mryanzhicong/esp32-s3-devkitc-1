@@ -180,12 +180,14 @@ class StreamingASR(base.STT):
     STREAMING = True
     Config = StreamingASRConfig
 
-    async def transcribe(self, rate, audio, ready):
+    async def transcribe(self, rate, audio, ready, on_speech_end=None):
         config, seconds = self.config, self.config.timeout_seconds
         task_id = str(uuid.uuid4())
         payload = {"task_group": "audio", "task": "asr", "function": "recognition",
                    "model": config.model, "input": {},
                    "parameters": asr_parameters(config, format="pcm", sample_rate=rate)}
+        if on_speech_end is not None and hasattr(on_speech_end, "silence_ms"):
+            payload["parameters"]["max_sentence_silence"] = on_speech_end.silence_ms
         async with base.upstream(config.endpoint_url, base.bearer(config.api_key), "STT") as ws:
             await start(ws, "STT", seconds, task_id, payload)
             timing.mark("stt_ready")
@@ -206,7 +208,10 @@ class StreamingASR(base.STT):
                     item = await event(ws, "STT", seconds)
                     name = header_of(item, "STT").get("event")
                     if name == "result-generated":
-                        retain_sentence(sentence_of(item, "STT"), parts)
+                        sentence = sentence_of(item, "STT")
+                        retain_sentence(sentence, parts)
+                        if not finish_sent and on_speech_end and sentence["text"].strip():
+                            await on_speech_end("vad" if sentence.get("sentence_end") is True else "activity")
                     elif name == "task-finished":
                         if not finish_sent:
                             raise GatewayError("PROVIDER_PROTOCOL", "STT finished before audio ended")

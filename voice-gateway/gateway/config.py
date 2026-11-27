@@ -61,7 +61,14 @@ class ServerConfig(Strict):
         return TRANSPORTS[self.mode]
 
 
+class AutoEndConfig(Strict):
+    grace_ms: int = Field(300, ge=0, le=5000)
+    no_speech_ms: int = Field(5000, ge=500, le=30000)
+    silence_ms: int = Field(800, ge=200, le=6000)
+
+
 class AssistantConfig(Strict):
+    auto_end: AutoEndConfig = Field(default_factory=AutoEndConfig)
     system_prompt: str = ""
     history_turns: int = Field(6, ge=0, le=20)
     max_reply_chars: int = Field(500, ge=1, le=4000)

@@ -7,6 +7,7 @@ import time
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from gateway.end_of_turn import EndOfTurn
 from gateway.errors import GatewayError
 from gateway.pipeline import context_prompt
 from gateway.transports import ws
@@ -521,6 +522,56 @@ def test_speech_end_not_sent_unless_auto_and_enabled(case):
             controls = collect(socket, turn_id="t1")
             assert "speech_end" not in [control["type"] for control in controls]
             assert controls[-1]["type"] == "done"
+
+
+@pytest.mark.parametrize("reason", ["no_speech", "max_duration"])
+def test_auto_end_deadline_and_connection_reuse(reason):
+    cfg = config("ws")
+    cfg["assistant"]["auto_end"] = {"no_speech_ms": 500 if reason == "no_speech" else 5000}
+
+    class SilentSTT(SpeechEndSTT):
+        async def transcribe(self, rate, audio, ready, on_speech_end=None):
+            await ready()
+            async for _ in audio:
+                pass
+            return "你好"
+
+    capabilities = ["turn_id", "speech_end", "auto_end", "keep_alive_on_error"]
+    with running(cfg, stt=SilentSTT()) as (_, client):
+        with connect(client) as socket:
+            assert negotiate(socket, capabilities=capabilities)["enabled"] == capabilities
+            socket.send_json({"type": "start", "sample_rate": 16000, "channels": 1,
+                              "turn_id": "t1", "end_mode": "auto", "max_seconds": 1})
+            assert socket.receive_json()["type"] == "recording"
+            for _ in range(3):
+                socket.send_bytes(bytes(3200))
+            assert socket.receive_json() == {"type": "speech_end", "reason": reason, "turn_id": "t1"}
+            socket.send_json({"type": "finish", "turn_id": "t1"})
+            if reason == "no_speech":
+                assert socket.receive_json()["code"] == "NO_SPEECH"
+            else:
+                assert collect(socket, turn_id="t1")[-1]["type"] == "done"
+            socket.send_json({"type": "text", "text": "下一轮", "turn_id": "t2"})
+            assert collect(socket, turn_id="t2")[-1]["type"] == "done"
+
+
+def test_auto_end_activity_cancels_the_previous_sentence_deadline():
+    async def exercise():
+        reasons = asyncio.Queue()
+        detector = EndOfTurn({"grace_ms": 25, "no_speech_ms": 5000, "silence_ms": 800},
+                             15, reasons.put)
+        detector.start()
+        try:
+            await detector("vad")
+            await detector("activity")
+            await asyncio.sleep(0.06)
+            assert reasons.empty()
+            await detector("vad")
+            assert await asyncio.wait_for(reasons.get(), 2) == "vad"
+        finally:
+            await detector.stop()
+
+    asyncio.run(exercise())
 
 
 # timing --------------------------------------------------------------------

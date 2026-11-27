@@ -30,12 +30,14 @@ struct Values {
   bool autoUpdate = true;
   uint8_t otaCheckInterval = OTA_CHECK_INTERVAL_DEFAULT;
   bool tftLightTheme = false;
+  bool wakeWord = false;
+  bool wakeSensitive = false;
 };
 
 enum class Key : uint8_t {
   Volume, ScreenTimeout, LightColor, LightBrightness,
   SoundEnabled, LightEnabled, ScreenRotated, VoiceEnabled, GatewayProtocol,
-  ScreenBrightness, WifiEnabled, LightFollowsVoice, AutoUpdate, OtaCheckInterval, TftTheme, Count
+  ScreenBrightness, WifiEnabled, LightFollowsVoice, AutoUpdate, OtaCheckInterval, TftTheme, WakeWord, WakeSensitive, Count
 };
 
 struct Descriptor {

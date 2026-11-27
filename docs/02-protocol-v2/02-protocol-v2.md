@@ -1,6 +1,6 @@
 # 计划 02：设备协议 v2
 
-状态：方案，待确认后实施。日期：2026-11-20。依赖：无。被依赖：[03 工具调用](../roadmap/03-tools.md)、[04 自动结束与唤醒词](../roadmap/04-auto-stop-and-wake-word.md)、[05 Opus](../roadmap/05-opus.md)。
+状态：方案，待确认后实施。日期：2026-11-20。依赖：无。被依赖：[03 工具调用](../roadmap/03-tools.md)、[04 自动结束与唤醒词](../04-auto-stop-and-wake-word/04-auto-stop-and-wake-word.md)、[05 Opus](../roadmap/05-opus.md)。
 
 ## 1. 目标
 
@@ -110,7 +110,8 @@ v2 只预留后续功能需要的通道，本身不实现任何新功能。工�
 ```
 
 - `end_mode`：`manual`（默认，设备发送 `finish`，和现在一样）或 `auto`（由网关判定用户何时说完）。
-- `auto` 模式下，网关根据流式 STT 的断句结果判断用户说完了，然后发 `speech_end`；设备收到后停止采集并发送 `finish`。具体怎么判断见 [04](../roadmap/04-auto-stop-and-wake-word.md)。
+- 04 固件要求网关同时在 `hello_ack.enabled` 确认 `speech_end` 与 `auto_end`。旧网关只宣告 `speech_end`，设备仍可长按录音。
+- `auto` 模式下，网关根据流式 STT 的断句结果判断用户说完了，然后发 `speech_end`；设备收到后停止采集并发送 `finish`。具体怎么判断见 [04](../04-auto-stop-and-wake-word/04-auto-stop-and-wake-word.md)。
 - 设备在 `auto` 模式下仍然可以主动发 `finish`，比如用户按了键，也受 `max_seconds` 约束。
 - `trigger`：`button` 或 `wake`，只用于日志和计时，不影响处理逻辑。
 - `speech_end.reason` 的取值：`vad`（检测到说完）、`no_speech`（一直没有检测到语音，网关随后按 `NO_SPEECH` 结束本轮）、`max_duration`（达到最长时长）。

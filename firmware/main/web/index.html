@@ -746,6 +746,20 @@ details[open] summary .icon{transform:rotate(90deg)}
           </div>
         </div>
         <div class="field">
+          <div class="field-head"><span class="field-label">唤醒词：你好小鑫（WSS）</span><span class="save-fb" data-fb="wakeWord"></span></div>
+          <div class="seg" role="radiogroup" aria-label="唤醒词：你好小鑫（WSS）">
+            <label><input type="radio" name="wakeWord" value="0" data-key="wakeWord"><span>关闭</span></label>
+            <label><input type="radio" name="wakeWord" value="1" data-key="wakeWord"><span>开启</span></label>
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-head"><span class="field-label">唤醒灵敏度</span><span class="save-fb" data-fb="wakeSensitive"></span></div>
+          <div class="seg" role="radiogroup" aria-label="唤醒灵敏度">
+            <label><input type="radio" name="wakeSensitive" value="0" data-key="wakeSensitive"><span>标准</span></label>
+            <label><input type="radio" name="wakeSensitive" value="1" data-key="wakeSensitive"><span>高</span></label>
+          </div>
+        </div>
+        <div class="field">
           <div class="field-head"><span class="field-label">屏幕旋转</span><span class="save-fb" data-fb="rotate"></span></div>
           <div class="seg" role="radiogroup" aria-label="屏幕旋转">
             <label><input type="radio" name="rotate" value="0" data-key="rotate"><span>0°</span></label>
@@ -1527,6 +1541,8 @@ details[open] summary .icon{transform:rotate(90deg)}
     setRadio('gateway', values.gatewayProtocol);
     setRadio('rotate', values.rotate);
     setRadio('tftTheme', values.tftTheme);
+    setRadio('wakeWord', values.wakeWord);
+    setRadio('wakeSensitive', values.wakeSensitive);
     setChips('backlightChips', 'backlight', values.backlight);
     setChips('otaIntervalChips', 'otaCheckInterval',
       values.otaCheckInterval === undefined ? 1 : values.otaCheckInterval);
@@ -2696,7 +2712,7 @@ details[open] summary .icon{transform:rotate(90deg)}
         if (input.checked) saveSetting('gatewayProtocol', Number(input.value), input);
       });
     });
-    $$('input[name="rotate"], input[name="tftTheme"]').forEach(function (input) {
+    $$('input[name="rotate"], input[name="tftTheme"], input[name="wakeWord"], input[name="wakeSensitive"]').forEach(function (input) {
       input.addEventListener('change', function () {
         if (input.checked) saveSetting(input.dataset.key, Number(input.value), input);
       });
@@ -2799,7 +2815,7 @@ details[open] summary .icon{transform:rotate(90deg)}
         psramTotal: 16777216,
         psramFree: 12582912,
         flashBytes: 33554432,
-        version: '1.2.1',
+        version: '1.3.0',
         project: 'DevKitC-Portable',
         partition: 'ota_0',
         otaPending: false,
@@ -2815,10 +2831,10 @@ details[open] summary .icon{transform:rotate(90deg)}
           lastCheck: '21:40:12',
           result: '已是最新版本',
           busy: false,
-          installedDate: '2026-11-25',
+          installedDate: '2026-11-27',
           installedNotes: [
-            'TFT 新增黑橙和暖白绿两套主题，默认黑橙。可在手机管理页切换，重启后保留选择。',
-            '聆听、思考、回答和完成分别显示同心环、旋转弧线、音量波形和勾形标记。'
+            '新增「你好小鑫」本地唤醒，可在手机管理页开启并调整灵敏度。首次启用需要通过 USB 完整烧录唤醒模型。',
+            '唤醒后说完自动发送，需要支持自动结束的 WSS 语音网关。长按 SW2 录音，松开即发送。'
           ]
         },
         partitions: [
@@ -2847,6 +2863,8 @@ details[open] summary .icon{transform:rotate(90deg)}
           light: 1,
           rotate: 0,
           tftTheme: 0,
+          wakeWord: 0,
+          wakeSensitive: 0,
           voice: 1,
           gatewayProtocol: 1,
           wifiEnabled: 1,
@@ -2863,6 +2881,8 @@ details[open] summary .icon{transform:rotate(90deg)}
           light: 1,
           rotate: 1,
           tftTheme: 1,
+          wakeWord: 0,
+          wakeSensitive: 0,
           voice: 1,
           gatewayProtocol: 1,
           wifiEnabled: 1,

@@ -5,3 +5,4 @@ dependencies:
   espressif/esp_lvgl_port: "2.7.2"
   lvgl/lvgl: "9.4.0"
   espressif/freetype: "2.15.0"
+  espressif/esp-sr: "2.6.2"

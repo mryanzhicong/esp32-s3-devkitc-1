@@ -93,7 +93,7 @@
 ## 6. 为什么不做上行 Opus
 
 - 上行码率是 256 kbps，只在录音期间产生，对 Wi-Fi 压力不大。
-- 设备端编码比解码贵得多：乐鑫实测 48 kHz 立体声编码约 25% CPU、需要约 40 KB 栈。这会和 [04](04-auto-stop-and-wake-word.md) 的 AFE、唤醒词争抢同一个核心。
+- 设备端编码比解码贵得多：乐鑫实测 48 kHz 立体声编码约 25% CPU、需要约 40 KB 栈。这会和 [04](../04-auto-stop-and-wake-word/04-auto-stop-and-wake-word.md) 的 AFE、唤醒词争抢同一个核心。
 - 网关收到 Opus 后，还要按供应商分别转换：SenseAudio 和 DeepSeek ASR 要先解码回 PCM，千问 ASR 要求 Opus 封装在 Ogg 里。
 
 等下行稳定、并且确实遇到上行带宽问题时，再单独评估。

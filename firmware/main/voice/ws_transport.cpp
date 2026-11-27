@@ -1,6 +1,7 @@
 #include "diagnostics/logging.h"
 #include "core/config.h"
 #include "voice/ws_transport.h"
+#include "voice/wake.h"
 #include "voice/captions.h"
 #include "voice/commands.h"
 #include "voice/device_context.h"
@@ -59,7 +60,8 @@ bool helloRequested = false;   // ready advertised v2 and hello was sent
 bool helloResolved = false;    // hello_ack handled, or the 5 s window passed
 bool protocolV2 = false;       // hello_ack accepted protocol 2
 bool capTurnId = false, capKeepAlive = false, capContext = false;
-bool capCommands = false, capSpeechEnd = false;
+bool capCommands = false, capSpeechEnd = false, capAutoEnd = false;
+VoiceAssistant::Trigger turnTrigger = VoiceAssistant::Trigger::Hold;
 bool keepAliveError = false;   // the turn ended with error, the link stays up
 uint32_t helloSentAt = 0;
 uint32_t turnCounter = 0;
@@ -204,7 +206,7 @@ bool helloPending() {
 void resetProtocolState() {
   portENTER_CRITICAL(&lock);
   helloRequested = helloResolved = protocolV2 = false;
-  capTurnId = capKeepAlive = capContext = capCommands = capSpeechEnd = false;
+  capTurnId = capKeepAlive = capContext = capCommands = capSpeechEnd = capAutoEnd = false;
   keepAliveError = false;
   pendingCommand.used = false;
   currentTurnId[0] = 0;
@@ -254,7 +256,7 @@ void control() {
   } else if (!strcmp(type->valuestring, "hello_ack")) {
     cJSON *protocol = cJSON_GetObjectItemCaseSensitive(root, "protocol");
     const bool accepted = cJSON_IsNumber(protocol) && protocol->valuedouble == 2;
-    bool turnId = false, keepAlive = false, context = false, commands = false, speechEnd = false;
+    bool turnId = false, keepAlive = false, context = false, commands = false, speechEnd = false, autoEnd = false;
     if (accepted) {
       cJSON *enabled = cJSON_GetObjectItemCaseSensitive(root, "enabled");
       if (cJSON_IsArray(enabled)) {
@@ -267,6 +269,7 @@ void control() {
           else if (!strcmp(name, "context")) context = true;
           else if (!strcmp(name, "commands")) commands = true;
           else if (!strcmp(name, "speech_end")) speechEnd = true;
+          else if (!strcmp(name, "auto_end")) autoEnd = true;
         }
       }
     }
@@ -282,6 +285,7 @@ void control() {
       capContext = protocolV2 && context;
       capCommands = protocolV2 && commands;
       capSpeechEnd = protocolV2 && speechEnd;
+      capAutoEnd = capSpeechEnd && autoEnd;
 #if APP_DIAGNOSTICS_ENABLED
       if (protocolV2) {
         ++diagnostics.helloAcks;
@@ -370,7 +374,7 @@ void control() {
         // Auto end: the gateway decided the user stopped talking. Stop capture and
         // let the worker send finish, exactly like an early button release.
         portENTER_CRITICAL(&lock);
-        const bool enabled = protocolV2 && capSpeechEnd;
+        const bool enabled = protocolV2 && capSpeechEnd && turnTrigger == VoiceAssistant::Trigger::Wake;
         const bool listening = conversation.status.stage == VoiceStage::Recording;
         if (enabled && listening) {
           inputFinished = true;
@@ -505,7 +509,7 @@ void sendHello() {
   cJSON_AddStringToObject(root, "firmware", firmware);
   if (cJSON *capabilities = cJSON_AddArrayToObject(root, "capabilities")) {
     static const char *const supported[] = {"turn_id", "keep_alive_on_error", "context",
-                                            "commands", "speech_end"};
+                                            "commands", "speech_end", "auto_end"};
     for (const char *capability : supported)
       cJSON_AddItemToArray(capabilities, cJSON_CreateString(capability));
   }
@@ -624,6 +628,8 @@ bool sendStart() {
   const bool v2 = protocolV2;
   const bool withTurn = protocolV2 && capTurnId;
   const bool withContext = protocolV2 && capContext;
+  const auto trigger = turnTrigger;
+  const bool autoEnd = v2 && capAutoEnd && trigger == VoiceAssistant::Trigger::Wake;
   char turn[33] = {};
   if (withTurn) snprintf(turn, sizeof turn, "%s", currentTurnId);
   portEXIT_CRITICAL(&lock);
@@ -636,9 +642,9 @@ bool sendStart() {
   cJSON_AddNumberToObject(root, "sample_rate", 16000);
   cJSON_AddNumberToObject(root, "channels", 1);
   cJSON_AddBoolToObject(root, "captions", true);
-  cJSON_AddStringToObject(root, "trigger", "button");
-  // Auto end (04) is not implemented yet; the gateway still accepts the field.
-  cJSON_AddStringToObject(root, "end_mode", "manual");
+  cJSON_AddStringToObject(root, "trigger", trigger == VoiceAssistant::Trigger::Wake ? "wake" : "button");
+  cJSON_AddStringToObject(root, "end_mode", autoEnd ? "auto" : "manual");
+  if (autoEnd) cJSON_AddNumberToObject(root, "max_seconds", VoiceFormat::MAX_RECORD_MS / 1000);
   if (withContext) {
     char context[1024] = {};
     if (DeviceContext::build(context, sizeof context)) {
@@ -934,7 +940,13 @@ void VoiceWs::setNetworkConnected(bool connected) {
     state(VoiceStage::Error, "WIFI OFFLINE");
   }
 }
-void VoiceWs::start(bool wifiConnected) {
+bool VoiceWs::autoEndReady() {
+  portENTER_CRITICAL(&lock);
+  const bool ready = protocolV2 && capAutoEnd;
+  portEXIT_CRITICAL(&lock);
+  return ready;
+}
+void VoiceWs::start(bool wifiConnected, VoiceAssistant::Trigger trigger) {
   if (!worker || busy()) return;
   if (!networkConnected || !wifiConnected) { state(VoiceStage::Error, "WIFI OFFLINE"); return; }
   if (!Microphone::startCapture()) { state(VoiceStage::Error, "MIC NOT READY"); return; }
@@ -945,7 +957,13 @@ void VoiceWs::start(bool wifiConnected) {
   cancelRequested = false;
   currentTurnId[0] = 0;
   pendingCommand.used = false;
+  turnTrigger = trigger;
   conversation.start(uptime_ms(), true);
+  if (trigger == VoiceAssistant::Trigger::Wake) {
+    size_t frames = 0;
+    const auto *lead = VoiceWake::leadAudio(frames);
+    if (frames) conversation.capture(lead, frames);
+  }
 #if APP_DIAGNOSTICS_ENABLED
   diagnostics.turnStartedAt = conversation.status.stageStartedMs;
 #endif

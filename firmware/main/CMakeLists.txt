@@ -45,7 +45,7 @@ idf_component_register(
          "network/control.cpp" "network/clock.cpp" "network/ota.cpp" "network/dns_config.cpp"
          "audio/microphone.cpp" "audio/speaker.cpp"
          "voice/assistant.cpp" "voice/captions.cpp" "voice/http_transport.cpp" "voice/ws_transport.cpp"
-         "voice/gateway_config.cpp"
+         "voice/gateway_config.cpp" "voice/wake.cpp"
          "voice/commands.cpp" "voice/device_context.cpp"
          "diagnostics/resources.cpp" "diagnostics/device_logs.cpp"
          "diagnostics/logging.cpp"

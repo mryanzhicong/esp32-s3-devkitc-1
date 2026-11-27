@@ -17,6 +17,7 @@
   "assistant": {
     "system_prompt": "你是一个运行在桌面设备上的中文语音助手。回答自然、简洁，适合直接朗读。",
     "history_turns": 6,
+    "auto_end": {"grace_ms": 300, "no_speech_ms": 5000, "silence_ms": 800},
     "max_reply_chars": 500,
     "text_chunk_chars": 24
   },
