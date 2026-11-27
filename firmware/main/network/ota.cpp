@@ -18,7 +18,6 @@
 #include "esp_partition.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "mbedtls/base64.h"
 #include "nvs.h"
@@ -52,6 +51,7 @@ constexpr uint32_t ConfirmDeadlineMs = 10 * 60 * 1000;
 // While an image waits for confirmation, retry the manifest fetch even when
 // automatic updates are off; the fetch is the proof that the new image works.
 constexpr uint32_t ConfirmCheckRetryMs = 30000;
+constexpr uint32_t WorkerRetryMs = 5000;
 
 enum class Stage : uint8_t { Idle, Checking, Downloading, Waiting, Writing, Verifying, Reboot, Failed };
 enum class Request : uint8_t { None, Check, ScheduledCheck, Install, AutoInstall };
@@ -99,14 +99,14 @@ struct Shared {
   bool idle = false;
   bool voiceBusy = false;
   bool firstCheckStarted = false;
+  bool workerAllocationFailed = false;
   uint32_t bootMs = 0;
   uint32_t lastCheckMs = 0;
+  uint32_t workerFailureMs = 0;
 };
 
 portMUX_TYPE stateLock = portMUX_INITIALIZER_UNLOCKED;
 Shared shared;
-SemaphoreHandle_t wake = nullptr;
-TaskHandle_t workerTask = nullptr;
 
 void copyText(char *out, size_t size, const char *text) {
   if (!size) return;
@@ -753,38 +753,48 @@ void runInstall() {
 }
 
 void worker(void *) {
-  for (;;) {
-    xSemaphoreTake(wake, pdMS_TO_TICKS(500));
-    Request request = Request::None;
-    portENTER_CRITICAL(&stateLock);
-    request = shared.request;
-    shared.request = Request::None;
-    shared.active = request != Request::None;
-    portEXIT_CRITICAL(&stateLock);
-    if (request == Request::None) continue;
-    runCheck(request);
-    portENTER_CRITICAL(&stateLock);
-    shared.active = false;
-    portEXIT_CRITICAL(&stateLock);
-  }
+  portENTER_CRITICAL(&stateLock);
+  const Request request = shared.request;
+  shared.request = Request::None;
+  shared.active = true;
+  shared.workerAllocationFailed = false;
+  portEXIT_CRITICAL(&stateLock);
+  runCheck(request);
+  portENTER_CRITICAL(&stateLock);
+  shared.active = false;
+  portEXIT_CRITICAL(&stateLock);
+  vTaskDelete(nullptr);
 }
 
 bool requestUpdate(Request request) {
   const bool connected = NetworkServices::connected();
+  const uint32_t now = uptime_ms();
+  const bool background = request == Request::ScheduledCheck || request == Request::AutoInstall;
   portENTER_CRITICAL(&stateLock);
   const bool hasCandidate = shared.published.candidate[0] != 0;
   const bool canAutoInstall = shared.autoUpdate && shared.idle && !shared.pending && hasCandidate &&
       !OtaManifest::sameVersion(shared.manualVersion, shared.published.candidate);
   const bool allowed =
       (request != Request::AutoInstall || canAutoInstall) &&
-      (request != Request::Install || hasCandidate);
+      (request != Request::Install || hasCandidate) &&
+      (!background || !shared.workerAllocationFailed || now - shared.workerFailureMs >= WorkerRetryMs);
   const bool accepted =
       allowed && shared.ready && shared.configured && connected && !shared.active &&
       shared.request == Request::None && !shared.published.busy && !shared.configBusy;
   if (accepted) shared.request = request;
   portEXIT_CRITICAL(&stateLock);
-  if (accepted) xSemaphoreGive(wake);
-  return accepted;
+  if (!accepted) return false;
+  if (xTaskCreate(worker, "ota", TaskConfig::OTA_STACK, nullptr, TaskConfig::OTA_PRIORITY,
+                  nullptr) == pdPASS) return true;
+
+  portENTER_CRITICAL(&stateLock);
+  shared.request = Request::None;
+  shared.workerAllocationFailed = true;
+  shared.workerFailureMs = now;
+  copyText(shared.published.result, sizeof shared.published.result, "片内内存不足，未启动固件更新");
+  portEXIT_CRITICAL(&stateLock);
+  ESP_LOGW(LogTags::Ota, "Not enough memory to start update task");
+  return false;
 }
 
 void confirmPending(uint32_t now) {
@@ -855,18 +865,9 @@ bool OtaUpdater::begin() {
   if (pending) copyText(shared.published.result, sizeof shared.published.result, "新固件待确认");
   portEXIT_CRITICAL(&stateLock);
   if (pending) ESP_LOGI(LogTags::Ota, "Running image is pending confirmation");
-  wake = xSemaphoreCreateBinary();
-  if (!wake) return false;
-  const bool started =
-      xTaskCreate(worker, "ota", TaskConfig::OTA_STACK, nullptr, TaskConfig::OTA_PRIORITY,
-                  &workerTask) == pdPASS;
   portENTER_CRITICAL(&stateLock);
-  shared.ready = started;
+  shared.ready = true;
   portEXIT_CRITICAL(&stateLock);
-  if (!started) {
-    ESP_LOGE(LogTags::Ota, "Update task creation failed");
-    return false;
-  }
   char partition[12] = {};
   portENTER_CRITICAL(&stateLock);
   copyText(partition, sizeof partition, shared.published.partition);
@@ -924,7 +925,8 @@ OtaStatus OtaUpdater::status() {
 
 bool OtaUpdater::busy() {
   portENTER_CRITICAL(&stateLock);
-  const bool active = shared.published.busy || shared.active || shared.configBusy;
+  const bool active = shared.published.busy || shared.active || shared.configBusy ||
+                      shared.request != Request::None;
   portEXIT_CRITICAL(&stateLock);
   return active;
 }

@@ -28,8 +28,8 @@ struct OtaReleaseNotes {
 };
 
 namespace OtaUpdater {
-// Reads the running image, the OTA credentials and the rollback bookkeeping, then
-// starts the worker task. Call once after NVS and the network are initialised.
+// Reads the running image, OTA credentials and rollback bookkeeping. The worker
+// is created when an update request is accepted.
 bool begin();
 // Called from the main task. Schedules periodic checks, confirms or rolls back a
 // pending image and starts automatic installs. Never blocks on the network.
