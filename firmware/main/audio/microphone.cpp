@@ -20,6 +20,7 @@ TaskHandle_t captureTask = nullptr;
 bool capturing = false;
 Microphone::PcmSink monitor = nullptr;
 std::atomic<bool> stopRequested{true};
+std::atomic<bool> monitorChangePending{false};
 portMUX_TYPE statusLock = portMUX_INITIALIZER_UNLOCKED;
 MicrophoneStatus latest;
 Microphone::PcmSink pcmSink = nullptr;
@@ -34,6 +35,8 @@ void task(void *) {
   int32_t samples[kFrames*2];
   bool readErrorReported = false;
   for (;;) {
+    // Let the controller acquire captureLock between reads when it changes modes.
+    if (monitorChangePending.load()) vTaskDelay(1);
     xSemaphoreTake(captureLock, portMAX_DELAY);
     if (!capturing || (stopRequested.load() && !monitor)) {
       xSemaphoreGive(captureLock);
@@ -162,7 +165,9 @@ void Microphone::setPcmSink(PcmSink sink, void *context) {
 
 bool Microphone::setMonitor(PcmSink sink) {
   if (!captureLock) return false;
+  monitorChangePending.store(true);
   xSemaphoreTake(captureLock, portMAX_DELAY);
+  monitorChangePending.store(false);
   if (sink && !capturing) capturing = i2s_channel_enable(rx) == ESP_OK;
   monitor = capturing ? sink : nullptr;
   if (!sink && capturing && stopRequested.load()) {

@@ -8,6 +8,7 @@
 #include "core/helpers.h"
 #include "core/task_config.h"
 #include "voice/session.h"
+#include "app/settings.h"
 #include "audio/speaker.h"
 #include "audio/microphone.h"
 #include "esp_app_desc.h"
@@ -15,6 +16,7 @@
 #include "esp_heap_caps.h"
 #include "esp_websocket_client.h"
 #include "freertos/event_groups.h"
+#include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "cJSON.h"
 #include <stdio.h>
@@ -36,6 +38,8 @@ portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 VoiceSession conversation;
 TaskHandle_t worker = nullptr;
 TaskHandle_t acknowledger = nullptr;
+uint8_t contextVolume = 0;
+bool contextLightEnabled = false;
 bool captureEnabled = false;
 bool networkConnected = false;
 bool cancelRequested = false;
@@ -647,7 +651,7 @@ bool sendStart() {
   if (autoEnd) cJSON_AddNumberToObject(root, "max_seconds", VoiceFormat::MAX_RECORD_MS / 1000);
   if (withContext) {
     char context[1024] = {};
-    if (DeviceContext::build(context, sizeof context)) {
+    if (DeviceContext::build(context, sizeof context, contextVolume, contextLightEnabled)) {
       if (cJSON *parsed = cJSON_Parse(context)) cJSON_AddItemToObject(root, "context", parsed);
     }
   }
@@ -908,8 +912,12 @@ bool VoiceWs::begin(const char *url, const char *token, const char *session, boo
   if (!client || esp_websocket_register_events(client, WEBSOCKET_EVENT_ANY, event, nullptr) != ESP_OK)
     goto failed;
   if (networkConnected && esp_websocket_client_start(client) != ESP_OK) goto failed;
-  if (xTaskCreate(acknowledgeTask, "ai-ws-ack", TaskConfig::ACK_STACK, nullptr, TaskConfig::VOICE_PRIORITY, &acknowledger) != pdPASS) goto failed;
-  if (xTaskCreate(task, "ai-ws", TaskConfig::WS_STACK, nullptr, TaskConfig::VOICE_PRIORITY, &worker) != pdPASS) goto failed;
+  if (xTaskCreateWithCaps(acknowledgeTask, "ai-ws-ack", TaskConfig::ACK_STACK, nullptr,
+                         TaskConfig::VOICE_PRIORITY, &acknowledger,
+                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) goto failed;
+  if (xTaskCreateWithCaps(task, "ai-ws", TaskConfig::WS_STACK, nullptr,
+                         TaskConfig::VOICE_PRIORITY, &worker,
+                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) goto failed;
   portENTER_CRITICAL(&lock);
   captureEnabled = true;
   portEXIT_CRITICAL(&lock);
@@ -917,7 +925,7 @@ bool VoiceWs::begin(const char *url, const char *token, const char *session, boo
         networkConnected ? "HOLD TO TALK" : "WIFI OFFLINE");
   return true;
 failed:
-  if (acknowledger) { vTaskDelete(acknowledger); acknowledger = nullptr; }
+  if (acknowledger) { vTaskDeleteWithCaps(acknowledger); acknowledger = nullptr; }
   if (client) { esp_websocket_client_stop(client); esp_websocket_client_destroy(client); client = nullptr; }
   if (events) { vEventGroupDelete(events); events = nullptr; }
   heap_caps_free(conversation.recording.data()); conversation.recording.attach(nullptr);
@@ -949,6 +957,8 @@ bool VoiceWs::autoEndReady() {
 void VoiceWs::start(bool wifiConnected, VoiceAssistant::Trigger trigger) {
   if (!worker || busy()) return;
   if (!networkConnected || !wifiConnected) { state(VoiceStage::Error, "WIFI OFFLINE"); return; }
+  // Read NVS on the controller's internal stack before waking the PSRAM task.
+  const auto settings = Settings::load();
   if (!Microphone::startCapture()) { state(VoiceStage::Error, "MIC NOT READY"); return; }
   portENTER_CRITICAL(&lock);
   receivedBytes = consumedBytes = 0;
@@ -957,6 +967,8 @@ void VoiceWs::start(bool wifiConnected, VoiceAssistant::Trigger trigger) {
   cancelRequested = false;
   currentTurnId[0] = 0;
   pendingCommand.used = false;
+  contextVolume = settings.volume;
+  contextLightEnabled = settings.lightEnabled;
   turnTrigger = trigger;
   conversation.start(uptime_ms(), true);
   if (trigger == VoiceAssistant::Trigger::Wake) {
@@ -1005,8 +1017,8 @@ void VoiceWs::end() {
     esp_websocket_client_destroy(client);
     client = nullptr;
   }
-  if (acknowledger) { vTaskDelete(acknowledger); acknowledger = nullptr; }
-  if (worker) { vTaskDelete(worker); worker = nullptr; }
+  if (acknowledger) { vTaskDeleteWithCaps(acknowledger); acknowledger = nullptr; }
+  if (worker) { vTaskDeleteWithCaps(worker); worker = nullptr; }
   if (events) { vEventGroupDelete(events); events = nullptr; }
   if (conversation.recording.data()) {
     heap_caps_free(conversation.recording.data());

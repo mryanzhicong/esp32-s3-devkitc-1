@@ -746,20 +746,6 @@ details[open] summary .icon{transform:rotate(90deg)}
           </div>
         </div>
         <div class="field">
-          <div class="field-head"><span class="field-label">唤醒词：你好小鑫（WSS）</span><span class="save-fb" data-fb="wakeWord"></span></div>
-          <div class="seg" role="radiogroup" aria-label="唤醒词：你好小鑫（WSS）">
-            <label><input type="radio" name="wakeWord" value="0" data-key="wakeWord"><span>关闭</span></label>
-            <label><input type="radio" name="wakeWord" value="1" data-key="wakeWord"><span>开启</span></label>
-          </div>
-        </div>
-        <div class="field">
-          <div class="field-head"><span class="field-label">唤醒灵敏度</span><span class="save-fb" data-fb="wakeSensitive"></span></div>
-          <div class="seg" role="radiogroup" aria-label="唤醒灵敏度">
-            <label><input type="radio" name="wakeSensitive" value="0" data-key="wakeSensitive"><span>标准</span></label>
-            <label><input type="radio" name="wakeSensitive" value="1" data-key="wakeSensitive"><span>高</span></label>
-          </div>
-        </div>
-        <div class="field">
           <div class="field-head"><span class="field-label">屏幕旋转</span><span class="save-fb" data-fb="rotate"></span></div>
           <div class="seg" role="radiogroup" aria-label="屏幕旋转">
             <label><input type="radio" name="rotate" value="0" data-key="rotate"><span>0°</span></label>
@@ -811,6 +797,20 @@ details[open] summary .icon{transform:rotate(90deg)}
           <div class="seg" role="radiogroup" aria-label="AI 网关协议">
             <label><input type="radio" name="gateway" value="0" data-key="gatewayProtocol"><span>HTTP</span></label>
             <label><input type="radio" name="gateway" value="1" data-key="gatewayProtocol"><span>WebSocket</span></label>
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-head"><span class="field-label">唤醒词：你好小鑫（WSS）</span><span class="save-fb" data-fb="wakeWord"></span></div>
+          <div class="seg" role="radiogroup" aria-label="唤醒词：你好小鑫（WSS）">
+            <label><input type="radio" name="wakeWord" value="0" data-key="wakeWord"><span>关闭</span></label>
+            <label><input type="radio" name="wakeWord" value="1" data-key="wakeWord"><span>开启</span></label>
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-head"><span class="field-label">唤醒灵敏度</span><span class="save-fb" data-fb="wakeSensitive"></span></div>
+          <div class="seg" role="radiogroup" aria-label="唤醒灵敏度">
+            <label><input type="radio" name="wakeSensitive" value="0" data-key="wakeSensitive"><span>标准</span></label>
+            <label><input type="radio" name="wakeSensitive" value="1" data-key="wakeSensitive"><span>高</span></label>
           </div>
         </div>
         <div class="field">
@@ -2843,7 +2843,7 @@ details[open] summary .icon{transform:rotate(90deg)}
           { label: 'ota_0', type: 'app/ota_0', offset: 0x10000, used: 1234567, total: 8388608 },
           { label: 'ota_1', type: 'app/ota_1', offset: 0x810000, used: 0, total: 8388608 },
           { label: 'font', type: 'data/font', offset: 0x1010000, used: 245760, total: 10485760 },
-          { label: 'model', type: 'data/spiffs', offset: 0x1A10000, used: null, total: 3145728 },
+          { label: 'model', type: 'data/spiffs', offset: 0x1A10000, used: 579238, total: 3145728 },
           { label: 'storage', type: 'data/fat', offset: 0x1D10000, used: null, total: 3080192 }
         ],
         uptime: 8000,

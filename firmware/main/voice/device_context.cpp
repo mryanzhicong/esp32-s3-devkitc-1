@@ -1,5 +1,4 @@
 #include "voice/device_context.h"
-#include "app/settings.h"
 #include "devices/sht41.h"
 #include "network/network.h"
 #include "cJSON.h"
@@ -17,7 +16,7 @@ const char *timeSource(const ClockReading &clock) {
 }
 }  // namespace
 
-bool DeviceContext::build(char *out, size_t size) {
+bool DeviceContext::build(char *out, size_t size, uint8_t volume, bool lightEnabled) {
   if (!out || !size) return false;
   cJSON *root = cJSON_CreateObject();
   if (!root) return false;
@@ -42,10 +41,9 @@ bool DeviceContext::build(char *out, size_t size) {
     }
   }
 
-  const auto settings = Settings::load();
-  cJSON_AddNumberToObject(root, "volume", settings.volume);
+  cJSON_AddNumberToObject(root, "volume", volume);
   if (cJSON *light = cJSON_AddObjectToObject(root, "light"))
-    cJSON_AddBoolToObject(light, "on", settings.lightEnabled);
+    cJSON_AddBoolToObject(light, "on", lightEnabled);
 
   char *json = cJSON_PrintUnformatted(root);
   cJSON_Delete(root);

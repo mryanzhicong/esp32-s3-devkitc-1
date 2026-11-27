@@ -1,10 +1,35 @@
 #include "app/console_config.h"
 #include "network/ota.h"
+#include "voice/wake.h"
 #include "esp_console.h"
+#include "esp_heap_caps.h"
 #include <stdio.h>
 #include <string.h>
 
 namespace {
+int wakeDiagnostics(int argc, char **argv) {
+  if (argc != 2) {
+    printf("Usage: wake_diag <pause|resume|heap>\n");
+    return 1;
+  }
+  if (!strcmp(argv[1], "pause") || !strcmp(argv[1], "resume")) {
+    const bool paused = !strcmp(argv[1], "pause");
+    VoiceWake::setMaintenancePause(paused);
+    printf("Wake maintenance pause: %s (not saved)\n", paused ? "on" : "off");
+    return 0;
+  }
+  if (!strcmp(argv[1], "heap")) {
+    constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    printf("Wake diagnostics: internal_free=%u, largest=%u, minimum_free=%u\n",
+           static_cast<unsigned>(heap_caps_get_free_size(caps)),
+           static_cast<unsigned>(heap_caps_get_largest_free_block(caps)),
+           static_cast<unsigned>(heap_caps_get_minimum_free_size(caps)));
+    return 0;
+  }
+  printf("Usage: wake_diag <pause|resume|heap>\n");
+  return 1;
+}
+
 int loginCommand(int argc, char **argv) {
   if (argc != 3) {
     printf("用法: ota_login <用户名> <密码>\n账号和密码为 1-63 个可打印 ASCII 字符。\n");
@@ -89,6 +114,8 @@ bool ConsoleConfig::begin() {
   esp_console_dev_uart_config_t uartConfig = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
   if (esp_console_new_repl_uart(&uartConfig, &replConfig, &repl) != ESP_OK) return false;
   esp_console_register_help_command();
+  registerCommand("wake_diag", "Temporarily pause wake listening or print internal heap", wakeDiagnostics,
+                  "<pause|resume|heap>");
   registerCommand("ota_login", "保存 OTA 下载账号到 NVS", loginCommand, "<用户名> <密码>");
   registerCommand("ota_logout", "清除 NVS 中的 OTA 下载账号", logoutCommand, nullptr);
   registerCommand("ota_status", "显示固件版本、运行分区和上次更新结果", statusCommand, nullptr);

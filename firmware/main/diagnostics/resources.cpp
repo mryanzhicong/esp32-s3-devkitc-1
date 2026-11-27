@@ -11,6 +11,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include <algorithm>
+#include <cstring>
 #include <iterator>
 
 namespace {
@@ -35,6 +36,52 @@ const char *partitionSubtypeName(const esp_partition_t &partition) {
   }
 }
 
+bool measureModelPack(const esp_partition_t &partition, uint32_t &used) {
+  // ESP-SR's srmodels.bin has a model count, then a directory of named
+  // models and files. Each file entry contains its absolute offset and size.
+  constexpr uint32_t nameBytes = 32;
+  constexpr uint32_t modelEntryBytes = nameBytes + sizeof(uint32_t);
+  constexpr uint32_t fileEntryBytes = nameBytes + 2 * sizeof(uint32_t);
+  uint32_t modelCount = 0;
+  if (esp_partition_read(&partition, 0, &modelCount, sizeof modelCount) != ESP_OK) return false;
+  if (modelCount == UINT32_MAX) {
+    used = 0;
+    return true;
+  }
+  if (!modelCount || modelCount > 64) return false;
+
+  uint32_t cursor = sizeof modelCount;
+  uint32_t directoryLimit = partition.size;
+  uint32_t dataEnd = 0;
+  for (uint32_t model = 0; model < modelCount; ++model) {
+    if (directoryLimit - cursor < modelEntryBytes) return false;
+    uint32_t fileCount = 0;
+    if (esp_partition_read(&partition, cursor + nameBytes, &fileCount, sizeof fileCount) != ESP_OK)
+      return false;
+    cursor += modelEntryBytes;
+    if (fileCount > (directoryLimit - cursor) / fileEntryBytes) return false;
+    for (uint32_t file = 0; file < fileCount; ++file) {
+      if (directoryLimit - cursor < fileEntryBytes) return false;
+      uint32_t location[2]{};
+      if (esp_partition_read(&partition, cursor + nameBytes, location, sizeof location) != ESP_OK)
+        return false;
+      cursor += fileEntryBytes;
+      const auto [offset, length] = location;
+      if (offset < cursor || offset > partition.size || length > partition.size - offset)
+        return false;
+      if (directoryLimit == partition.size && !dataEnd) {
+        directoryLimit = offset;
+      } else if (offset != dataEnd) {
+        return false;
+      }
+      dataEnd = offset + length;
+    }
+  }
+  if (!dataEnd || cursor != directoryLimit) return false;
+  used = dataEnd;
+  return true;
+}
+
 bool measurePartitionUsage(const esp_partition_t &partition, uint32_t &used) {
   if (partition.type == ESP_PARTITION_TYPE_APP) {
     uint8_t magic = 0;
@@ -52,6 +99,7 @@ bool measurePartitionUsage(const esp_partition_t &partition, uint32_t &used) {
     return true;
   }
   if (partition.type != ESP_PARTITION_TYPE_DATA) return false;
+  if (!strcmp(partition.label, "model")) return measureModelPack(partition, used);
   if (partition.subtype == ESP_PARTITION_SUBTYPE_DATA_NVS) {
     nvs_stats_t stats{};
     if (nvs_get_stats(partition.label, &stats) != ESP_OK) return false;
